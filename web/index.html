@@ -1,0 +1,196 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Codex Web Orchestrator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <main class="shell">
+        <aside class="sidebar">
+          <div class="sidebar-head">
+            <div>
+              <h1>Orchestrator</h1>
+              <p>实例 / 单会话</p>
+            </div>
+            <button class="ghost" @click="settingsOpen = true">管理</button>
+          </div>
+
+          <div class="tree">
+            <div
+              v-for="inst in instances"
+              :key="inst.id"
+              class="instance-node"
+              :class="{ active: selectedInstanceId === inst.id }"
+            >
+              <button class="instance-line" @click="selectInstance(inst.id)">
+                <div>
+                  <strong>{{ displayInstanceName(inst) }}</strong>
+                  <small>{{ inst.id }}</small>
+                </div>
+                <span class="badge" :class="inst.running ? 'ok' : 'idle'">
+                  {{ inst.running ? 'running' : 'stopped' }}
+                </span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <section class="workspace">
+          <header class="workspace-head" v-if="selectedInstance">
+            <div>
+              <h2>{{ displayInstanceName(selectedInstance) }}</h2>
+              <small>{{ selectedInstance.cwd }}</small>
+            </div>
+            <div class="row">
+              <button @click="startInstance" :disabled="loading.start || selectedInstance.running">启动实例</button>
+              <button class="ghost" @click="stopInstance" :disabled="loading.stop || !selectedInstance.running">停止实例</button>
+              <button class="ghost" @click="resetConversation" :disabled="loading.createConversation || !selectedInstance.running">重置会话</button>
+            </div>
+          </header>
+
+          <section class="chat-area" v-if="selectedInstance">
+            <div class="messages" ref="messagePane">
+              <article v-for="(item, idx) in activeMessages" :key="idx" class="msg" :class="item.role">
+                <header>{{ item.role === 'user' ? '你' : '助手' }}</header>
+                <p>{{ item.text }}</p>
+              </article>
+              <p v-if="activeMessages.length === 0" class="empty">当前会话暂无消息</p>
+            </div>
+
+            <div class="command-bar">
+              <button
+                class="ghost"
+                @click="runNewCommand"
+                :disabled="!selectedInstance.running || loading.sendMessage || loading.createConversation"
+              >
+                /new
+              </button>
+              <button
+                class="ghost"
+                @click="runModelCommand"
+                :disabled="!selectedInstance.running || loading.sendMessage || loading.createConversation"
+              >
+                /model
+              </button>
+              <button
+                class="ghost"
+                @click="runHelpCommand"
+                :disabled="!selectedInstance.running || loading.sendMessage"
+              >
+                /help
+              </button>
+              <button
+                class="ghost"
+                @click="openResumePicker"
+                :disabled="!selectedInstance.running || loading.list || loading.sendMessage"
+              >
+                恢复会话
+              </button>
+            </div>
+
+            <div class="composer">
+              <textarea
+                v-model="text"
+                rows="4"
+                placeholder="输入任务内容，回车发送（Shift+Enter 换行）"
+                @keydown.enter.exact.prevent="sendMessage"
+              ></textarea>
+              <button @click="sendMessage" :disabled="loading.sendMessage || !canSend">发送</button>
+            </div>
+
+            <details class="events">
+              <summary>查看事件日志（调试）</summary>
+              <pre>{{ prettyEvents }}</pre>
+            </details>
+          </section>
+          <section v-else class="empty-shell">先在左侧选择一个实例</section>
+        </section>
+      </main>
+
+      <div class="modal-mask" v-if="settingsOpen" @click.self="settingsOpen = false">
+        <section class="modal">
+          <header>
+            <h3>实例管理</h3>
+            <button class="ghost" @click="settingsOpen = false">关闭</button>
+          </header>
+          <form class="stack" @submit.prevent="createInstance">
+            <input v-model.trim="form.id" placeholder="id 例如 node-a" required />
+            <input v-model.trim="form.name" placeholder="name" required />
+            <input v-model.trim="form.cwd" placeholder="cwd 例如 C:/repo/project" required />
+            <input v-model.number="form.port" type="number" placeholder="port 可空自动分配" />
+            <button :disabled="loading.createInstance">新增实例</button>
+          </form>
+
+          <div class="delete-list">
+            <button
+              v-for="inst in instances"
+              :key="inst.id"
+              class="delete-item"
+              @click="deleteInstance(inst.id)"
+              :disabled="loading.deleteInstance"
+            >
+              删除 {{ inst.id }}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-mask" v-if="modelPickerOpen" @click.self="closeModelPicker">
+        <section class="modal">
+          <header>
+            <h3>选择模型</h3>
+            <button class="ghost" @click="closeModelPicker">关闭</button>
+          </header>
+          <form class="stack" @submit.prevent="confirmModelSelection">
+            <select v-model="selectedModelOption">
+              <option v-for="name in commonModels" :key="name" :value="name">{{ name }}</option>
+              <option value="__custom__">自定义</option>
+            </select>
+            <input
+              v-if="selectedModelOption === '__custom__'"
+              v-model.trim="customModelName"
+              placeholder="输入自定义模型名"
+            />
+            <button :disabled="loading.sendMessage">确认切换</button>
+          </form>
+        </section>
+      </div>
+
+      <div class="modal-mask" v-if="resumePickerOpen" @click.self="closeResumePicker">
+        <section class="modal">
+          <header>
+            <h3>恢复会话</h3>
+            <button class="ghost" @click="closeResumePicker">关闭</button>
+          </header>
+          <div class="stack">
+            <button
+              v-for="item in recordedConversations"
+              :key="item.conversation_id"
+              class="resume-item"
+              @click="resumeConversation(item)"
+              :disabled="loading.sendMessage"
+            >
+              <strong>{{ item.preview || '(无预览)' }}</strong>
+              <small>{{ item.conversation_id }}</small>
+            </button>
+            <p v-if="recordedConversations.length === 0" class="empty">没有可恢复的会话记录</p>
+          </div>
+        </section>
+      </div>
+
+      <footer v-if="notice" class="notice" :class="notice.type">{{ notice.text }}</footer>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
