@@ -15,14 +15,17 @@
   </head>
   <body>
     <div id="app" v-cloak>
-      <main class="shell">
+      <main class="shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
         <aside class="sidebar">
           <div class="sidebar-head">
             <div>
               <h1>Orchestrator</h1>
               <p>实例 / 单会话</p>
             </div>
-            <button class="ghost" @click="settingsOpen = true">管理</button>
+            <div class="row">
+              <button class="ghost" @click="sidebarCollapsed = true">收起</button>
+              <button class="ghost" @click="settingsOpen = true">管理</button>
+            </div>
           </div>
 
           <div class="tree">
@@ -47,68 +50,124 @@
 
         <section class="workspace">
           <header class="workspace-head" v-if="selectedInstance">
-            <div>
+            <div class="workspace-title-row">
+              <button class="ghost drawer-tab-btn in-head" @click="instanceDrawerOpen = true" aria-label="打开实例列表">☰</button>
               <h2>{{ displayInstanceName(selectedInstance) }}</h2>
-              <small>{{ selectedInstance.cwd }}</small>
+              <div class="status-chip" :class="selectedInstance.running ? 'running' : 'stopped'">
+                {{ selectedInstance.running ? '运行中' : '已停止' }}
+              </div>
             </div>
-            <div class="row">
-              <button @click="startInstance" :disabled="loading.start || selectedInstance.running">启动实例</button>
-              <button class="ghost" @click="stopInstance" :disabled="loading.stop || !selectedInstance.running">停止实例</button>
-              <button class="ghost" @click="resetConversation" :disabled="loading.createConversation || !selectedInstance.running">重置会话</button>
+            <div class="row workspace-actions">
+              <div class="action-wrap">
+                <button class="ghost icon-btn" @click="instanceActionOpen = !instanceActionOpen" aria-label="实例操作">⋯</button>
+                <div class="action-menu" v-if="instanceActionOpen">
+                  <button @click="instanceDetailOpen = true; instanceActionOpen = false">详情</button>
+                  <button
+                    @click="startInstance(); instanceActionOpen = false"
+                    :disabled="loading.start || selectedInstance.running"
+                  >
+                    启动
+                  </button>
+                  <button
+                    class="warn"
+                    @click="stopInstance(); instanceActionOpen = false"
+                    :disabled="loading.stop || !selectedInstance.running"
+                  >
+                    停止
+                  </button>
+                  <button
+                    @click="resetConversation(); instanceActionOpen = false"
+                    :disabled="loading.createConversation || !selectedInstance.running"
+                  >
+                    重置
+                  </button>
+                </div>
+              </div>
             </div>
           </header>
 
           <section class="chat-area" v-if="selectedInstance">
             <div class="messages" ref="messagePane">
               <article v-for="(item, idx) in activeMessages" :key="idx" class="msg" :class="item.role">
-                <header>{{ item.role === 'user' ? '你' : '助手' }}</header>
                 <p>{{ item.text }}</p>
               </article>
               <p v-if="activeMessages.length === 0" class="empty">当前会话暂无消息</p>
             </div>
 
-            <div class="command-bar">
-              <button
-                class="ghost"
-                @click="runNewCommand"
-                :disabled="!selectedInstance.running || loading.sendMessage || loading.createConversation"
-              >
-                /new
-              </button>
-              <button
-                class="ghost"
-                @click="runModelCommand"
-                :disabled="!selectedInstance.running || loading.sendMessage || loading.createConversation"
-              >
-                /model
-              </button>
-              <button
-                class="ghost"
-                @click="runHelpCommand"
-                :disabled="!selectedInstance.running || loading.sendMessage"
-              >
-                /help
-              </button>
-              <button
-                class="ghost"
-                @click="openResumePicker"
-                :disabled="!selectedInstance.running || loading.list || loading.sendMessage"
-              >
-                恢复会话
-              </button>
-            </div>
-
             <div class="composer">
+              <input
+                ref="imageInput"
+                type="file"
+                accept="image/*"
+                multiple
+                class="hidden-file-input"
+                @change="onImageSelected"
+              />
+              <div class="pending-images" v-if="pendingImages.length > 0">
+                <div class="pending-image" v-for="img in pendingImages" :key="img.id">
+                  <img :src="img.dataUrl" :alt="img.name" />
+                  <div class="pending-image-meta">
+                    <strong>{{ img.name }}</strong>
+                    <small>{{ formatBytes(img.size) }}</small>
+                  </div>
+                  <button class="ghost small-btn" @click="removePendingImage(img.id)" aria-label="移除图片">移除</button>
+                </div>
+              </div>
               <textarea
                 v-model="text"
                 rows="4"
                 placeholder="输入任务内容，回车发送（Shift+Enter 换行）"
                 @keydown.enter.exact.prevent="sendMessage"
               ></textarea>
-              <button @click="sendMessage" :disabled="loading.sendMessage || !canSend">发送</button>
+              <div class="composer-actions">
+                <div class="action-wrap">
+                  <button
+                    class="ghost small-btn"
+                    @click="moreMenuOpen = !moreMenuOpen"
+                    :disabled="!selectedInstance.running || loading.sendMessage || loading.list || loading.createConversation"
+                    aria-label="更多功能"
+                  >
+                    +
+                  </button>
+                  <div class="action-menu command-menu" v-if="moreMenuOpen">
+                    <button
+                      @click="runNewCommand(); moreMenuOpen = false"
+                      :disabled="!selectedInstance.running || loading.sendMessage || loading.createConversation"
+                    >
+                      /new
+                    </button>
+                    <button
+                      @click="runModelCommand(); moreMenuOpen = false"
+                      :disabled="!selectedInstance.running || loading.sendMessage || loading.createConversation"
+                    >
+                      /model
+                    </button>
+                    <button
+                      @click="runHelpCommand(); moreMenuOpen = false"
+                      :disabled="!selectedInstance.running || loading.sendMessage"
+                    >
+                      /help
+                    </button>
+                    <button
+                      @click="openResumePicker(); moreMenuOpen = false"
+                      :disabled="!selectedInstance.running || loading.list || loading.sendMessage"
+                    >
+                      恢复会话
+                    </button>
+                  </div>
+                </div>
+                <button
+                  class="ghost small-btn"
+                  @click="triggerImagePick"
+                  :disabled="loading.sendMessage || !selectedInstance.running"
+                >
+                  图片
+                </button>
+                <button class="small-btn send-btn" @click="sendMessage" :disabled="loading.sendMessage || !canSend">发送</button>
+              </div>
             </div>
 
-            <details class="events">
+            <details class="events" v-if="false">
               <summary>查看事件日志（调试）</summary>
               <pre>{{ prettyEvents }}</pre>
             </details>
@@ -117,21 +176,63 @@
         </section>
       </main>
 
+      <div class="modal-mask" v-if="instanceDrawerOpen" @click.self="instanceDrawerOpen = false">
+        <section class="modal">
+          <header>
+            <h3>实例列表</h3>
+            <button class="ghost" @click="instanceDrawerOpen = false">关闭</button>
+          </header>
+          <div class="tree drawer-tree">
+            <div
+              v-for="inst in instances"
+              :key="inst.id"
+              class="instance-node"
+              :class="{ active: selectedInstanceId === inst.id }"
+            >
+              <button class="instance-line" @click="selectInstance(inst.id); instanceDrawerOpen = false">
+                <div>
+                  <strong>{{ displayInstanceName(inst) }}</strong>
+                  <small>{{ inst.id }}</small>
+                </div>
+                <span class="badge" :class="inst.running ? 'ok' : 'idle'">
+                  {{ inst.running ? 'running' : 'stopped' }}
+                </span>
+              </button>
+            </div>
+            <div class="drawer-actions">
+              <button class="instance-line add-instance-line" @click="openSettings('create')">
+                <div>
+                  <strong>+ 新增实例</strong>
+                </div>
+              </button>
+              <button class="instance-line delete-instance-line" @click="openSettings('delete')">
+                <div>
+                  <strong>- 删除实例</strong>
+                </div>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <div class="modal-mask" v-if="settingsOpen" @click.self="settingsOpen = false">
         <section class="modal">
           <header>
             <h3>实例管理</h3>
             <button class="ghost" @click="settingsOpen = false">关闭</button>
           </header>
-          <form class="stack" @submit.prevent="createInstance">
+          <form class="stack" v-if="settingsMode === 'create'" @submit.prevent="createInstance">
             <input v-model.trim="form.id" placeholder="id 例如 node-a" required />
             <input v-model.trim="form.name" placeholder="name" required />
-            <input v-model.trim="form.cwd" placeholder="cwd 例如 C:/repo/project" required />
+            <div class="cwd-input-row">
+              <input v-model.trim="form.cwd" placeholder="cwd 例如 C:/repo/project" required />
+              <button type="button" class="ghost" @click="openDirPicker">选择目录</button>
+            </div>
             <input v-model.number="form.port" type="number" placeholder="port 可空自动分配" />
             <button :disabled="loading.createInstance">新增实例</button>
           </form>
 
-          <div class="delete-list">
+          <div class="delete-list" v-if="settingsMode === 'delete'">
             <button
               v-for="inst in instances"
               :key="inst.id"
@@ -184,6 +285,61 @@
               <small>{{ item.conversation_id }}</small>
             </button>
             <p v-if="recordedConversations.length === 0" class="empty">没有可恢复的会话记录</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-mask" v-if="instanceDetailOpen" @click.self="instanceDetailOpen = false">
+        <section class="modal">
+          <header>
+            <h3>实例详情</h3>
+            <button class="ghost" @click="instanceDetailOpen = false">关闭</button>
+          </header>
+          <div class="stack" v-if="selectedInstance">
+            <div><strong>名称：</strong>{{ displayInstanceName(selectedInstance) }}</div>
+            <div><strong>ID：</strong>{{ selectedInstance.id }}</div>
+            <div><strong>状态：</strong>{{ selectedInstance.running ? '运行中' : '已停止' }}</div>
+            <div><strong>目录：</strong>{{ selectedInstance.cwd }}</div>
+            <div><strong>端口：</strong>{{ selectedInstance.configured_port ?? '自动分配' }}</div>
+            <div><strong>PID：</strong>{{ selectedInstance.pid ?? '无' }}</div>
+            <div><strong>会话ID：</strong>{{ selectedInstance.active_conversation_id || '无' }}</div>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-mask" v-if="dirPickerOpen" @click.self="closeDirPicker">
+        <section class="modal">
+          <header>
+            <h3>选择目录</h3>
+            <button class="ghost" @click="closeDirPicker">关闭</button>
+          </header>
+          <div class="stack">
+            <div class="cwd-input-row">
+              <input v-model.trim="dirPathInput" placeholder="输入路径并回车" @keydown.enter.prevent="browseDirectories(dirPathInput)" />
+              <button type="button" class="ghost" @click="browseDirectories(dirPathInput)" :disabled="loading.listDirs">前往</button>
+            </div>
+            <div class="row">
+              <button type="button" class="ghost" @click="browseParentDirectory" :disabled="!dirParentPath || loading.listDirs">上一级</button>
+              <button type="button" @click="useCurrentDirectory" :disabled="!dirCurrentPath">使用当前目录</button>
+            </div>
+            <small>{{ dirCurrentPath || "未加载目录" }}</small>
+            <div class="tree drawer-tree">
+              <button
+                v-for="dir in directoryEntries"
+                :key="dir.path"
+                type="button"
+                class="instance-line dir-item"
+                @click="browseDirectories(dir.path)"
+                :disabled="loading.listDirs"
+              >
+                <div>
+                  <strong>{{ dir.name }}</strong>
+                  <small>{{ dir.path }}</small>
+                </div>
+              </button>
+              <p v-if="!loading.listDirs && directoryEntries.length === 0" class="empty">当前目录无子目录</p>
+              <p v-if="loading.listDirs" class="empty">加载中...</p>
+            </div>
           </div>
         </section>
       </div>

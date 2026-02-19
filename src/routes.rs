@@ -1,9 +1,15 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
+    response::sse::{Event, KeepAlive, Sse},
     routing::{delete, get, post},
 };
+use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
+use std::path::{Path as StdPath, PathBuf};
 use sqlx::SqlitePool;
+use tokio::sync::mpsc;
+use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tower_http::services::ServeDir;
 
 use crate::{
@@ -20,6 +26,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/instances", get(list_instances).post(create_instance))
+        .route("/api/fs/dirs", get(list_directories))
         .route("/api/instances/{id}", delete(delete_instance))
         .route("/api/instances/{id}/start", post(start_instance))
         .route("/api/instances/{id}/stop", post(stop_instance))
@@ -36,12 +43,82 @@ pub fn router(state: AppState) -> Router {
             post(resume_conversation),
         )
         .route("/api/instances/{id}/message", post(send_message))
+        .route("/api/instances/{id}/message/stream", post(send_message_stream))
+        .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .fallback_service(ServeDir::new("web").append_index_html_on_directories(true))
         .with_state(state)
 }
 
 async fn health() -> &'static str {
     "ok"
+}
+
+#[derive(Debug, Deserialize)]
+struct ListDirectoriesQuery {
+    path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct DirectoryItem {
+    name: String,
+    path: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ListDirectoriesResponse {
+    current: String,
+    parent: Option<String>,
+    dirs: Vec<DirectoryItem>,
+}
+
+async fn list_directories(
+    Query(query): Query<ListDirectoriesQuery>,
+) -> Result<Json<ListDirectoriesResponse>, AppError> {
+    let base = resolve_browse_path(query.path.as_deref())?;
+    let mut dirs: Vec<DirectoryItem> = std::fs::read_dir(&base)
+        .map_err(|e| AppError::BadRequest(format!("cannot read directory: {e}")))?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let ty = entry.file_type().ok()?;
+            if !ty.is_dir() {
+                return None;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path().to_string_lossy().to_string();
+            Some(DirectoryItem { name, path })
+        })
+        .collect();
+    dirs.sort_by_key(|d| d.name.to_ascii_lowercase());
+
+    let parent = base.parent().map(|p| p.to_string_lossy().to_string());
+    Ok(Json(ListDirectoriesResponse {
+        current: base.to_string_lossy().to_string(),
+        parent,
+        dirs,
+    }))
+}
+
+fn resolve_browse_path(raw: Option<&str>) -> Result<PathBuf, AppError> {
+    let candidate = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => PathBuf::from(v),
+        None => std::env::current_dir().map_err(AppError::internal)?,
+    };
+    let absolute = if candidate.is_absolute() {
+        candidate
+    } else {
+        std::env::current_dir()
+            .map_err(AppError::internal)?
+            .join(candidate)
+    };
+    let normalized = absolute
+        .canonicalize()
+        .map_err(|e| AppError::BadRequest(format!("invalid path: {e}")))?;
+    if !normalized.is_dir() {
+        return Err(AppError::BadRequest(
+            "selected path is not a directory".to_string(),
+        ));
+    }
+    Ok(normalized)
 }
 
 async fn list_instances(
@@ -114,7 +191,7 @@ async fn start_instance(
         .process_manager
         .start(&instance, &configured_ports)
         .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+        .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
     Ok(Json(InstanceStatus {
         id: instance.id,
         name: instance.name,
@@ -343,6 +420,102 @@ async fn send_message(
     }))
 }
 
+async fn send_message_stream(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<SendMessageRequest>,
+) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, AppError> {
+    let text = payload.text.trim();
+    if text.is_empty() {
+        return Err(AppError::BadRequest("text cannot be empty".to_string()));
+    }
+    let timeout_sec = payload.timeout_sec.unwrap_or(90);
+    let instance = get_required_instance(&state.pool, &id).await?;
+    let running = state
+        .process_manager
+        .get_running_info(&id)
+        .await
+        .ok_or_else(|| AppError::BadRequest("instance is not running".to_string()))?;
+
+    let provided = payload
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let conversation_id = match (instance.active_conversation_id, provided) {
+        (Some(active), Some(given)) if active != given => {
+            return Err(AppError::BadRequest(
+                "single-conversation mode: conversation_id does not match active conversation"
+                    .to_string(),
+            ));
+        }
+        (Some(active), _) => active,
+        (None, Some(given)) => {
+            db::set_active_conversation(&state.pool, &id, &given)
+                .await
+                .map_err(AppError::internal)?;
+            given
+        }
+        (None, None) => {
+            let conversation_id = state
+                .rpc_client
+                .create_conversation(&running.ws_url, None)
+                .await
+                .map_err(|e| AppError::Upstream(e.to_string()))?;
+            db::set_active_conversation(&state.pool, &id, &conversation_id)
+                .await
+                .map_err(AppError::internal)?;
+            conversation_id
+        }
+    };
+
+    let (tx, rx) = mpsc::channel::<serde_json::Value>(64);
+    let rpc = state.rpc_client.clone();
+    let ws_url = running.ws_url.clone();
+    let cid = conversation_id.clone();
+    let text_owned = text.to_string();
+    tokio::spawn(async move {
+        let _ = tx
+            .send(serde_json::json!({
+                "type": "start",
+                "conversation_id": cid
+            }))
+            .await;
+        let result = rpc
+            .send_message_stream(&ws_url, &cid, &text_owned, timeout_sec, tx.clone())
+            .await;
+        match result {
+            Ok(assistant_text) => {
+                let _ = tx
+                    .send(serde_json::json!({
+                        "type": "done",
+                        "conversation_id": cid,
+                        "assistant_text": assistant_text
+                    }))
+                    .await;
+            }
+            Err(err) => {
+                let _ = tx
+                    .send(serde_json::json!({
+                        "type": "error",
+                        "detail": format!("{err:#}")
+                    }))
+                    .await;
+            }
+        }
+    });
+
+    let stream = ReceiverStream::new(rx).map(|value| {
+        Ok::<Event, Infallible>(
+            Event::default()
+                .event("message")
+                .data(value.to_string()),
+        )
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SlashCommand {
     NewConversation { model: Option<String> },
@@ -395,7 +568,7 @@ fn validate_instance_input(payload: &CreateInstanceRequest) -> Result<(), AppErr
     if payload.cwd.trim().is_empty() {
         return Err(AppError::BadRequest("cwd cannot be empty".to_string()));
     }
-    if !std::path::Path::new(&payload.cwd).exists() {
+    if !StdPath::new(&payload.cwd).exists() {
         return Err(AppError::BadRequest("cwd does not exist".to_string()));
     }
     Ok(())
@@ -424,7 +597,12 @@ fn normalize_cwd_for_compare(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU32, Ordering},
+        },
+    };
 
     use async_trait::async_trait;
     use axum::{
@@ -433,12 +611,49 @@ mod tests {
     };
     use sqlx::sqlite::SqlitePoolOptions;
     use tower::util::ServiceExt;
+    use tokio::sync::mpsc;
 
-    use crate::{AppState, process_manager::ProcessManager, rpc::RpcClient};
+    use crate::{
+        AppState,
+        process_manager::{ChildHandle, ProcessManager, Spawner},
+        rpc::RpcClient,
+    };
 
     use super::{SlashCommand, parse_slash_command, router};
 
     struct DummyRpc;
+
+    struct MockChild {
+        pid: u32,
+    }
+
+    #[async_trait]
+    impl ChildHandle for MockChild {
+        async fn kill(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+    }
+
+    struct MockSpawner {
+        next_pid: AtomicU32,
+    }
+
+    #[async_trait]
+    impl Spawner for MockSpawner {
+        async fn spawn(
+            &self,
+            _codex_binary: &str,
+            _cwd: &str,
+            _port: u16,
+        ) -> anyhow::Result<Box<dyn ChildHandle>> {
+            let pid = self.next_pid.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(MockChild { pid }))
+        }
+    }
 
     #[async_trait]
     impl RpcClient for DummyRpc {
@@ -458,6 +673,17 @@ mod tests {
             _timeout_sec: u64,
         ) -> anyhow::Result<(String, Vec<serde_json::Value>)> {
             Ok(("ok".to_string(), vec![]))
+        }
+
+        async fn send_message_stream(
+            &self,
+            _ws_url: &str,
+            _conversation_id: &str,
+            _text: &str,
+            _timeout_sec: u64,
+            _event_tx: mpsc::Sender<serde_json::Value>,
+        ) -> anyhow::Result<String> {
+            Ok("ok".to_string())
         }
 
         async fn list_conversations(
@@ -508,7 +734,14 @@ mod tests {
 
         let state = AppState {
             pool,
-            process_manager: Arc::new(ProcessManager::new("codex".to_string(), 18081, 18199)),
+            process_manager: Arc::new(ProcessManager::new_with_spawner(
+                "codex".to_string(),
+                18081,
+                18199,
+                Arc::new(MockSpawner {
+                    next_pid: AtomicU32::new(5000),
+                }),
+            )),
             rpc_client: Arc::new(DummyRpc),
         };
         router(state)
@@ -648,6 +881,87 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
         let arr = value.as_array().expect("array");
         assert!(arr.iter().all(|x| x["id"] != "node-del"));
+    }
+
+    #[tokio::test]
+    async fn can_list_directories() {
+        let app = test_app().await;
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/fs/dirs")
+                    .method(Method::GET)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 1_048_576).await.expect("body");
+        let value: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        assert!(value["current"].as_str().is_some());
+        assert!(value["dirs"].is_array());
+    }
+
+    #[tokio::test]
+    async fn message_stream_endpoint_emits_start_and_done() {
+        let app = test_app().await;
+        let cwd = std::env::current_dir().expect("cwd");
+        let payload = serde_json::json!({
+            "id": "node-stream",
+            "name": "Node Stream",
+            "cwd": cwd.to_string_lossy(),
+            "auto_start": false
+        });
+
+        let _ = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/instances")
+                    .method(Method::POST)
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        let _ = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/instances/node-stream/start")
+                    .method(Method::POST)
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        let stream_payload = serde_json::json!({
+            "conversation_id": null,
+            "text": "hello",
+            "timeout_sec": 10
+        });
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/instances/node-stream/message/stream")
+                    .method(Method::POST)
+                    .header("content-type", "application/json")
+                    .body(Body::from(stream_payload.to_string()))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 1_048_576).await.expect("body");
+        let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+        assert!(text.contains("\"type\":\"start\""));
+        assert!(text.contains("\"type\":\"done\""));
     }
 
     #[test]

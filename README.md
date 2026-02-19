@@ -2,10 +2,15 @@
 
 Rust Web orchestrator for managing multiple `codex app-server` instances.
 
-## Run
+## Project layout
+
+1. `codex_server` (root crate): main orchestrator service + web UI.
+2. `supervisor` (sub-crate): independent monitor/restart service with its own port and web page.
+
+## Run codex_server
 
 ```powershell
-cargo run
+cargo run -p codex_server
 ```
 
 Optional env vars:
@@ -45,6 +50,43 @@ The project runs in single-conversation mode per instance. `conversation_id` in 
 cargo test
 ```
 
+## Run supervisor (Rust)
+
+```powershell
+# start supervisor web/API on 3911 and monitor codex_server on 3011
+$env:SUP_BIND_PORT="3911"
+$env:SUP_TARGET_PORT="3011"
+$env:SUP_TARGET_BIN="target/debug/codex_server.exe"
+cargo run -p supervisor
+```
+
+Supervisor page: `http://127.0.0.1:3911/`
+
+Optional env vars for supervisor:
+
+1. `SUP_BIND_HOST` default `127.0.0.1`
+2. `SUP_BIND_PORT` default `3911`
+3. `SUP_TARGET_HOST` default `127.0.0.1`
+4. `SUP_TARGET_PORT` default `3011`
+5. `SUP_TARGET_BIN` default `target/debug/codex_server.exe`
+6. `SUP_TARGET_PACKAGE` default `codex_server`
+7. `SUP_TARGET_CWD` default current workspace
+8. `SUP_CHECK_INTERVAL_SEC` default `5`
+9. `SUP_UNHEALTHY_THRESHOLD` default `3`
+10. `SUP_RESTART_DELAY_SEC` default `2`
+11. `SUP_TARGET_LOG_FILE` default `data/supervisor-rs/target.log`
+
+Supervisor API:
+
+1. `GET /api/status`
+2. `POST /api/start`
+3. `POST /api/stop`
+4. `POST /api/restart`
+5. `POST /api/check`
+6. `POST /api/rebuild` (manual compile trigger)
+7. `POST /api/redeploy` (stop -> build -> start)
+8. `GET /api/logs` (tail target process logs)
+
 ## Scripts
 
 Start in foreground:
@@ -68,10 +110,17 @@ powershell -ExecutionPolicy Bypass -File .\scripts\self-test.ps1 -Port 3011
 Supervisor (restart + monitor):
 
 ```powershell
+# legacy powershell watchdog script (process-level)
 # one-time build + start monitor loop
 powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action monitor -Port 3011 -Build
 
 # status / stop (another terminal)
 powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action status -Port 3011
 powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action stop -Port 3011
+```
+
+Run Rust supervisor via script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-supervisor.ps1 -SupervisorPort 3911 -TargetPort 3011
 ```

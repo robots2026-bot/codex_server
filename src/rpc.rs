@@ -4,6 +4,7 @@ use anyhow::Context;
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -21,6 +22,14 @@ pub trait RpcClient: Send + Sync {
         text: &str,
         timeout_sec: u64,
     ) -> anyhow::Result<(String, Vec<Value>)>;
+    async fn send_message_stream(
+        &self,
+        ws_url: &str,
+        conversation_id: &str,
+        text: &str,
+        timeout_sec: u64,
+        event_tx: mpsc::Sender<Value>,
+    ) -> anyhow::Result<String>;
     async fn list_conversations(
         &self,
         ws_url: &str,
@@ -77,70 +86,22 @@ impl RpcClient for WebSocketRpcClient {
         text: &str,
         timeout_sec: u64,
     ) -> anyhow::Result<(String, Vec<Value>)> {
-        let (mut socket, _) = connect_async(ws_url)
-            .await
-            .with_context(|| format!("failed to connect ws {ws_url}"))?;
-        let mut request_id: i64 = 1;
-
-        send_rpc_request(
-            &mut socket,
-            request_id,
-            "initialize",
-            Some(initialize_params()),
-        )
-        .await?;
-        read_response_for_id(&mut socket, request_id).await?;
-
-        request_id += 1;
-        send_rpc_request(
-            &mut socket,
-            request_id,
-            "addConversationListener",
-            Some(json!({ "conversationId": conversation_id })),
-        )
-        .await?;
-        let _ = read_response_for_id(&mut socket, request_id).await?;
-
-        request_id += 1;
-        send_rpc_request(
-            &mut socket,
-            request_id,
-            "sendUserMessage",
-            Some(json!({
-                "conversationId": conversation_id,
-                "items": [
-                    {
-                        "type": "text",
-                        "data": {
-                            "text": text
-                        }
-                    }
-                ]
-            })),
-        )
-        .await?;
-        let _ = read_response_for_id(&mut socket, request_id).await?;
-
-        let wait = Duration::from_secs(timeout_sec);
-        let mut events = Vec::new();
-        let _ = timeout(wait, async {
-            while let Some(next) = socket.next().await {
-                let msg = next?;
-                let value = parse_message(msg)?;
-                if value.get("method").is_some() {
-                    let method = value.get("method").and_then(Value::as_str).unwrap_or("");
-                    events.push(value.clone());
-                    if method == "turn/completed" {
-                        break;
-                    }
-                }
-            }
-            Ok::<(), anyhow::Error>(())
-        })
-        .await;
-
-        let assistant_text = extract_assistant_text(&events);
+        let (_, assistant_text, events) =
+            run_send_message(ws_url, conversation_id, text, timeout_sec, None).await?;
         Ok((assistant_text, events))
+    }
+
+    async fn send_message_stream(
+        &self,
+        ws_url: &str,
+        conversation_id: &str,
+        text: &str,
+        timeout_sec: u64,
+        event_tx: mpsc::Sender<Value>,
+    ) -> anyhow::Result<String> {
+        let (_, assistant_text, _) =
+            run_send_message(ws_url, conversation_id, text, timeout_sec, Some(event_tx)).await?;
+        Ok(assistant_text)
     }
 
     async fn list_conversations(
@@ -205,6 +166,88 @@ impl RpcClient for WebSocketRpcClient {
         let initial_messages = extract_initial_messages(&response);
         Ok((cid, initial_messages))
     }
+}
+
+async fn run_send_message(
+    ws_url: &str,
+    conversation_id: &str,
+    text: &str,
+    timeout_sec: u64,
+    mut event_tx: Option<mpsc::Sender<Value>>,
+) -> anyhow::Result<(bool, String, Vec<Value>)> {
+    let (mut socket, _) = connect_async(ws_url)
+        .await
+        .with_context(|| format!("failed to connect ws {ws_url}"))?;
+    let mut request_id: i64 = 1;
+
+    send_rpc_request(
+        &mut socket,
+        request_id,
+        "initialize",
+        Some(initialize_params()),
+    )
+    .await?;
+    read_response_for_id(&mut socket, request_id).await?;
+
+    request_id += 1;
+    send_rpc_request(
+        &mut socket,
+        request_id,
+        "addConversationListener",
+        Some(json!({ "conversationId": conversation_id })),
+    )
+    .await?;
+    let _ = read_response_for_id(&mut socket, request_id).await?;
+
+    request_id += 1;
+    send_rpc_request(
+        &mut socket,
+        request_id,
+        "sendUserMessage",
+        Some(json!({
+            "conversationId": conversation_id,
+            "items": [
+                {
+                    "type": "text",
+                    "data": {
+                        "text": text
+                    }
+                }
+            ]
+        })),
+    )
+    .await?;
+    let _ = read_response_for_id(&mut socket, request_id).await?;
+
+    let wait = Duration::from_secs(timeout_sec);
+    let mut events = Vec::new();
+    let completed = timeout(wait, async {
+        while let Some(next) = socket.next().await {
+            let msg = next?;
+            let value = parse_message(msg)?;
+            if value.get("method").is_some() {
+                let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+                events.push(value.clone());
+                if let Some(tx) = event_tx.as_mut() {
+                    let _ = tx
+                        .send(json!({
+                            "type": "event",
+                            "event": value
+                        }))
+                        .await;
+                }
+                if method == "turn/completed" {
+                    return Ok::<bool, anyhow::Error>(true);
+                }
+            }
+        }
+        Ok::<bool, anyhow::Error>(false)
+    })
+    .await
+    .unwrap_or(Ok(false))?;
+
+    let assistant_text = extract_assistant_text(&events);
+    Ok((completed, assistant_text, events))
 }
 
 async fn send_rpc_request(

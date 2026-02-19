@@ -21,7 +21,7 @@
 
 body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
   font-family: var(--sans);
   color: var(--ink);
   background:
@@ -35,8 +35,26 @@ body {
   grid-template-columns: 340px 1fr;
   gap: 14px;
   padding: 16px;
-  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
+}
+
+.drawer-tab-btn {
+  width: 34px;
+  min-width: 34px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.shell.sidebar-collapsed {
+  grid-template-columns: 1fr;
+}
+
+.shell.sidebar-collapsed .sidebar {
+  display: none;
 }
 
 .sidebar,
@@ -74,6 +92,29 @@ body {
 .tree {
   overflow: auto;
   max-height: calc(100vh - 90px);
+}
+
+.drawer-tree {
+  max-height: 62dvh;
+}
+
+.add-instance-line {
+  border-style: dashed;
+  color: var(--accent);
+  background: #f3fbf8;
+}
+
+.delete-instance-line {
+  border-style: dashed;
+  color: #842c1c;
+  background: #fdf4f2;
+}
+
+.drawer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .instance-node {
@@ -153,6 +194,95 @@ body {
   color: var(--muted);
 }
 
+.workspace-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workspace-title-row h2 {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-tab-btn.in-head {
+  display: none;
+}
+
+.workspace-actions {
+  align-items: center;
+}
+
+.status-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 0.84rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.status-chip.running {
+  background: #d5f5e4;
+  color: #13583a;
+  border-color: #b8e7cf;
+}
+
+.status-chip.stopped {
+  background: #edf1f3;
+  color: #4b5a60;
+  border-color: #d5dde2;
+}
+
+.icon-btn {
+  width: 40px;
+  min-width: 40px;
+  height: 38px;
+  padding: 0;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.action-wrap {
+  position: relative;
+}
+
+.action-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: min(56vw, 132px);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 24px #10203326;
+}
+
+.action-menu button {
+  text-align: center;
+  width: 100%;
+  padding: 7px 4px;
+}
+
+.action-menu .warn {
+  border-color: #e2c1b8;
+  color: #842c1c;
+}
+
+.command-menu {
+  width: min(64vw, 150px);
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
 .chat-area {
   display: grid;
   grid-template-rows: 1fr auto auto;
@@ -181,13 +311,8 @@ body {
   border-radius: 10px;
 }
 
-.msg header {
-  font-size: 0.76rem;
-  color: var(--muted);
-}
-
 .msg p {
-  margin: 4px 0 0;
+  margin: 0;
   white-space: pre-wrap;
 }
 
@@ -208,14 +333,74 @@ body {
 
 .composer {
   display: grid;
-  grid-template-columns: 1fr 90px;
+  grid-template-columns: 1fr;
   gap: 8px;
 }
 
-.command-bar {
+.hidden-file-input {
+  display: none;
+}
+
+.pending-images {
   display: flex;
+  flex-direction: column;
   gap: 8px;
-  flex-wrap: wrap;
+}
+
+.pending-image {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+  background: #fff;
+}
+
+.pending-image img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.pending-image-meta {
+  min-width: 0;
+}
+
+.pending-image-meta strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pending-image-meta small {
+  color: var(--muted);
+}
+
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.small-btn {
+  min-height: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0 12px;
+  line-height: 1;
+  border-radius: 10px;
+  font-size: 0.96rem;
+}
+
+.send-btn {
+  min-width: 74px;
+  font-weight: 600;
 }
 
 textarea,
@@ -319,6 +504,20 @@ button.ghost {
   gap: 8px;
 }
 
+.cwd-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.cwd-input-row input {
+  min-width: 0;
+}
+
+.dir-item {
+  margin-bottom: 8px;
+}
+
 .delete-list {
   margin-top: 10px;
   display: grid;
@@ -361,14 +560,114 @@ button.ghost {
   .shell {
     grid-template-columns: 1fr;
     height: auto;
-    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 8px;
+    gap: 8px;
     overflow: visible;
   }
-  .tree {
-    max-height: 320px;
+  .sidebar {
+    display: none;
+  }
+  .shell.sidebar-collapsed .sidebar {
+    display: none;
+  }
+  .workspace {
+    min-height: 0;
+  }
+  .workspace-head {
+    padding: 10px;
+    gap: 8px;
+    flex-direction: row;
+    align-items: center;
+  }
+  .workspace-title-row {
+    flex: 1;
+  }
+  .drawer-tab-btn.in-head {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .workspace-head .row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .workspace-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspace-head .row button {
+    min-height: 42px;
+    padding: 8px 6px;
+    font-size: 0.86rem;
   }
   .chat-area {
-    height: auto;
-    min-height: 58vh;
+    grid-template-rows: 1fr auto auto auto;
+    height: 88dvh;
+    min-height: 0;
+    gap: 8px;
+    padding: 8px;
+  }
+  .messages {
+    padding: 8px;
+  }
+  .msg {
+    max-width: 92%;
+  }
+  .command-bar {
+    display: none;
+  }
+  .composer {
+    gap: 8px;
+  }
+  .composer textarea {
+    min-height: 88px;
+    max-height: 30dvh;
+  }
+  .events {
+    margin-bottom: 2px;
+  }
+  .modal {
+    width: 96vw;
+    max-height: 86dvh;
+    overflow: auto;
+  }
+  .action-menu {
+    width: min(56vw, 132px);
+    right: 0;
+    left: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .drawer-actions {
+    grid-template-columns: 1fr;
+  }
+  .sidebar-head h1 {
+    font-size: 1.08rem;
+  }
+  .sidebar-head p {
+    font-size: 0.8rem;
+  }
+  .workspace-head h2 {
+    font-size: 1rem;
+  }
+  .workspace-head small {
+    font-size: 0.8rem;
+  }
+  .workspace-head .row {
+    grid-template-columns: auto;
+  }
+  .workspace-actions {
+    grid-template-columns: auto;
+  }
+  .command-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .chat-area {
+    height: 92dvh;
+    min-height: 0;
+  }
+  .delete-list {
+    grid-template-columns: 1fr;
   }
 }

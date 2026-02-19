@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -47,13 +48,58 @@ impl Spawner for TokioSpawner {
         cwd: &str,
         port: u16,
     ) -> anyhow::Result<Box<dyn ChildHandle>> {
-        let mut cmd = Command::new(codex_binary);
-        cmd.arg("app-server")
-            .arg("--listen")
-            .arg(format!("ws://127.0.0.1:{port}"))
-            .current_dir(cwd);
-        let child = cmd.spawn().context("failed to spawn codex app-server")?;
+        let child = spawn_codex_app_server(codex_binary, cwd, port).with_context(|| {
+            format!("failed to spawn codex app-server (binary: {codex_binary}, cwd: {cwd})")
+        })?;
         Ok(Box::new(TokioChildHandle { child }))
+    }
+}
+
+fn spawn_codex_app_server(codex_binary: &str, cwd: &str, port: u16) -> anyhow::Result<tokio::process::Child> {
+    let mut cmd = Command::new(codex_binary);
+    cmd.arg("app-server")
+        .arg("--listen")
+        .arg(format!("ws://127.0.0.1:{port}"))
+        .current_dir(cwd);
+    match cmd.spawn() {
+        Ok(child) => Ok(child),
+        Err(primary_err) => {
+            #[cfg(windows)]
+            {
+                if let Some(fallback) = windows_codex_fallback(codex_binary) {
+                    let mut retry = Command::new(&fallback);
+                    retry
+                        .arg("app-server")
+                        .arg("--listen")
+                        .arg(format!("ws://127.0.0.1:{port}"))
+                        .current_dir(cwd);
+                    match retry.spawn() {
+                        Ok(child) => return Ok(child),
+                        Err(fallback_err) => {
+                            return Err(anyhow::anyhow!(
+                                "primary spawn error: {primary_err}; fallback `{}` error: {fallback_err}",
+                                fallback.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            Err(anyhow::Error::new(primary_err))
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_codex_fallback(codex_binary: &str) -> Option<PathBuf> {
+    if !codex_binary.eq_ignore_ascii_case("codex") {
+        return None;
+    }
+    let appdata = std::env::var("APPDATA").ok()?;
+    let path = PathBuf::from(appdata).join("npm").join("codex.cmd");
+    if path.exists() {
+        Some(path)
+    } else {
+        None
     }
 }
 
