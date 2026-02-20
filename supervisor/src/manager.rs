@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     fs::OpenOptions,
     io::Read,
     process::Stdio,
@@ -6,13 +7,25 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::{
     process::{Child, Command},
     time::sleep,
 };
 
 use crate::config::SupervisorConfig;
+#[cfg(windows)]
+use windows_sys::Win32::{
+    Foundation::CloseHandle,
+    System::{
+        JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        },
+        Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE},
+    },
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RestartRecord {
@@ -45,15 +58,61 @@ pub struct OperationView {
     pub output: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SupervisorLogEntry {
+    pub ts: u64,
+    pub level: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeConfigView {
+    pub target_host: String,
+    pub target_port: u16,
+    pub target_bin: String,
+    pub target_package: String,
+    pub target_cwd: String,
+    pub target_log_file: String,
+    pub orch_host: Option<String>,
+    pub orch_db_path: Option<String>,
+    pub orch_codex_bin: Option<String>,
+    pub orch_port_start: Option<u16>,
+    pub orch_port_end: Option<u16>,
+    pub orch_takeover: Option<bool>,
+    pub orch_shutdown_timeout_sec: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RuntimeConfigUpdate {
+    pub target_host: Option<String>,
+    pub target_port: Option<u16>,
+    pub target_bin: Option<String>,
+    pub target_package: Option<String>,
+    pub target_cwd: Option<String>,
+    pub target_log_file: Option<String>,
+    pub orch_host: Option<String>,
+    pub orch_db_path: Option<String>,
+    pub orch_codex_bin: Option<String>,
+    pub orch_port_start: Option<u16>,
+    pub orch_port_end: Option<u16>,
+    pub orch_takeover: Option<bool>,
+    pub orch_shutdown_timeout_sec: Option<u64>,
+}
+
 pub struct SupervisorManager {
     cfg: SupervisorConfig,
     child: Option<Child>,
+    #[cfg(windows)]
+    job: usize,
     unhealthy_count: u32,
     restart_count: u64,
     last_restart: Option<RestartRecord>,
     health_client: reqwest::Client,
     last_spawn_command: String,
+    logs: VecDeque<SupervisorLogEntry>,
 }
+
+const MAX_SUPERVISOR_LOG_ENTRIES: usize = 500;
 
 impl SupervisorManager {
     pub fn new(cfg: SupervisorConfig) -> anyhow::Result<Self> {
@@ -61,35 +120,47 @@ impl SupervisorManager {
             .timeout(Duration::from_secs(2))
             .no_proxy()
             .build()?;
-        Ok(Self {
+        #[cfg(windows)]
+        let job = create_kill_on_close_job()?;
+        let mut manager = Self {
             cfg,
             child: None,
+            #[cfg(windows)]
+            job,
             unhealthy_count: 0,
             restart_count: 0,
             last_restart: None,
             health_client,
             last_spawn_command: String::new(),
-        })
+            logs: VecDeque::new(),
+        };
+        manager.push_log("info", "supervisor manager initialized");
+        Ok(manager)
     }
 
     pub async fn start(&mut self) -> anyhow::Result<()> {
         if self.is_running_process_alive().await {
+            self.push_log("info", "start skipped: managed process already running");
             return Ok(());
         }
         if self.check_health().await {
             self.unhealthy_count = 0;
+            self.push_log(
+                "warn",
+                "start skipped: target health is already OK but not managed by supervisor",
+            );
             return Ok(());
         }
 
         let mut cmd = Command::new(&self.cfg.target_bin);
-        cmd.current_dir(&self.cfg.target_cwd)
-            .env("ORCH_PORT", self.cfg.target_port.to_string());
+        self.apply_target_command_env(&mut cmd);
         self.last_spawn_command = format!(
             "ORCH_PORT={} {} (cwd={})",
             self.cfg.target_port,
             self.cfg.target_bin,
             self.cfg.target_cwd.display()
         );
+        self.push_log("info", format!("start requested: {}", self.last_spawn_command));
 
         let log_path = self.resolve_target_log_path();
         if let Some(parent) = log_path.parent() {
@@ -106,22 +177,60 @@ impl SupervisorManager {
         cmd.stdout(Stdio::from(stdout_file));
         cmd.stderr(Stdio::from(stderr_file));
 
-        let child = cmd.spawn().with_context(|| {
-            format!(
-                "failed to spawn target: {} (cwd={})",
+        let child = cmd.spawn().map_err(|err| {
+            let msg = format!(
+                "failed to spawn target: {} (cwd={}): {}",
                 self.cfg.target_bin,
-                self.cfg.target_cwd.display()
-            )
+                self.cfg.target_cwd.display(),
+                err
+            );
+            self.push_log("error", msg.clone());
+            anyhow!(msg)
         })?;
+        let pid = child.id();
+        if let Some(pid_value) = pid {
+            if let Err(err) = self.attach_child_to_job(pid_value) {
+                self.push_log("error", format!("failed to attach spawned process to job: {err}"));
+                let mut doomed = child;
+                let _ = doomed.start_kill();
+                let _ = doomed.wait().await;
+                return Err(err);
+            }
+        } else {
+            let msg = "spawned target without pid (cannot enforce parent-child job binding)";
+            self.push_log("error", msg);
+            let mut doomed = child;
+            let _ = doomed.start_kill();
+            let _ = doomed.wait().await;
+            return Err(anyhow!(msg));
+        }
         self.child = Some(child);
         self.unhealthy_count = 0;
+        self.push_log(
+            "info",
+            format!(
+                "start succeeded: pid={} port={}",
+                pid.map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+                self.cfg.target_port
+            ),
+        );
         Ok(())
     }
 
     pub async fn stop(&mut self) -> anyhow::Result<()> {
         if let Some(child) = &mut self.child {
+            let pid = child.id();
             let _ = child.start_kill();
             let _ = child.wait().await;
+            self.push_log(
+                "info",
+                format!(
+                    "stop issued for managed process pid={}",
+                    pid.map_or_else(|| "unknown".to_string(), |v| v.to_string())
+                ),
+            );
+        } else {
+            self.push_log("info", "stop skipped: no managed process");
         }
         self.child = None;
         self.unhealthy_count = 0;
@@ -129,6 +238,7 @@ impl SupervisorManager {
     }
 
     pub async fn restart(&mut self, reason: &str) -> anyhow::Result<()> {
+        self.push_log("info", format!("restart requested: reason={reason}"));
         self.stop().await?;
         sleep(Duration::from_secs(self.cfg.restart_delay_sec)).await;
         self.start().await?;
@@ -141,6 +251,7 @@ impl SupervisorManager {
     }
 
     pub async fn restart_takeover(&mut self, reason: &str) -> anyhow::Result<()> {
+        self.push_log("info", format!("restart takeover requested: reason={reason}"));
         let managed_running = self.is_running_process_alive().await;
         if !managed_running && self.check_health().await {
             self.stop_external_on_target_port().await?;
@@ -160,8 +271,10 @@ impl SupervisorManager {
         let healthy = self.check_health().await;
         if healthy {
             self.unhealthy_count = 0;
+            self.push_log("info", "manual health check passed");
         } else {
             self.unhealthy_count = self.unhealthy_count.saturating_add(1);
+            self.push_log("warn", "manual health check failed");
         }
         healthy
     }
@@ -169,22 +282,46 @@ impl SupervisorManager {
     pub async fn monitor_tick(&mut self) -> anyhow::Result<()> {
         if !self.is_running_process_alive().await {
             if self.check_health().await {
+                if self.unhealthy_count > 0 {
+                    self.push_log("info", "monitor recovered: external target is healthy again");
+                }
                 self.unhealthy_count = 0;
                 return Ok(());
             }
-            self.restart("process_exited").await?;
+            self.unhealthy_count = self.unhealthy_count.saturating_add(1);
+            if self.unhealthy_count == 1 || self.unhealthy_count == self.cfg.unhealthy_threshold {
+                self.push_log(
+                    "warn",
+                    format!(
+                        "monitor detected target down (not managed), unhealthy_count={}",
+                        self.unhealthy_count
+                    ),
+                );
+            }
             return Ok(());
         }
 
         if self.check_health().await {
+            if self.unhealthy_count > 0 {
+                self.push_log("info", "monitor recovered: managed target is healthy again");
+            }
             self.unhealthy_count = 0;
             return Ok(());
         }
 
         self.unhealthy_count = self.unhealthy_count.saturating_add(1);
-        if self.unhealthy_count >= self.cfg.unhealthy_threshold {
-            self.restart("health_unhealthy").await?;
-            self.unhealthy_count = 0;
+        if self.unhealthy_count == 1 || self.unhealthy_count == self.cfg.unhealthy_threshold {
+            self.push_log(
+                "warn",
+                format!(
+                    "monitor health check failed for managed target, unhealthy_count={} pid={}",
+                    self.unhealthy_count,
+                    self.child
+                        .as_ref()
+                        .and_then(|c| c.id())
+                        .map_or_else(|| "unknown".to_string(), |v| v.to_string())
+                ),
+            );
         }
         Ok(())
     }
@@ -212,7 +349,86 @@ impl SupervisorManager {
         }
     }
 
+    pub fn runtime_config(&self) -> RuntimeConfigView {
+        RuntimeConfigView {
+            target_host: self.cfg.target_host.clone(),
+            target_port: self.cfg.target_port,
+            target_bin: self.cfg.target_bin.clone(),
+            target_package: self.cfg.target_package.clone(),
+            target_cwd: self.cfg.target_cwd.display().to_string(),
+            target_log_file: self.resolve_target_log_path().display().to_string(),
+            orch_host: self.cfg.orch_host.clone(),
+            orch_db_path: self.cfg.orch_db_path.clone(),
+            orch_codex_bin: self.cfg.orch_codex_bin.clone(),
+            orch_port_start: self.cfg.orch_port_start,
+            orch_port_end: self.cfg.orch_port_end,
+            orch_takeover: self.cfg.orch_takeover,
+            orch_shutdown_timeout_sec: self.cfg.orch_shutdown_timeout_sec,
+        }
+    }
+
+    pub fn update_runtime_config(
+        &mut self,
+        patch: RuntimeConfigUpdate,
+    ) -> anyhow::Result<RuntimeConfigView> {
+        if let Some(v) = patch.target_host {
+            self.cfg.target_host = v.trim().to_string();
+        }
+        if let Some(v) = patch.target_port {
+            self.cfg.target_port = v;
+        }
+        if let Some(v) = patch.target_bin {
+            self.cfg.target_bin = v.trim().to_string();
+        }
+        if let Some(v) = patch.target_package {
+            self.cfg.target_package = v.trim().to_string();
+        }
+        if let Some(v) = patch.target_cwd {
+            let t = v.trim();
+            if !t.is_empty() {
+                self.cfg.target_cwd = std::path::PathBuf::from(t);
+            }
+        }
+        if let Some(v) = patch.target_log_file {
+            let t = v.trim();
+            if !t.is_empty() {
+                self.cfg.target_log_file = std::path::PathBuf::from(t);
+            }
+        }
+
+        self.cfg.orch_host = normalize_optional_text(patch.orch_host);
+        self.cfg.orch_db_path = normalize_optional_text(patch.orch_db_path);
+        self.cfg.orch_codex_bin = normalize_optional_text(patch.orch_codex_bin);
+        if patch.orch_port_start.is_some() {
+            self.cfg.orch_port_start = patch.orch_port_start;
+        }
+        if patch.orch_port_end.is_some() {
+            self.cfg.orch_port_end = patch.orch_port_end;
+        }
+        if patch.orch_takeover.is_some() {
+            self.cfg.orch_takeover = patch.orch_takeover;
+        }
+        if patch.orch_shutdown_timeout_sec.is_some() {
+            self.cfg.orch_shutdown_timeout_sec = patch.orch_shutdown_timeout_sec;
+        }
+        if let (Some(start), Some(end)) = (self.cfg.orch_port_start, self.cfg.orch_port_end) {
+            if start > end {
+                return Err(anyhow!("ORCH_PORT_START cannot be greater than ORCH_PORT_END"));
+            }
+        }
+        self.push_log(
+            "info",
+            format!(
+                "runtime config updated: target={} cwd={}",
+                self.cfg.target_bin,
+                self.cfg.target_cwd.display()
+            ),
+        );
+        Ok(self.runtime_config())
+    }
+
     pub async fn rebuild(&mut self) -> OperationView {
+        self.push_log("info", "rebuild requested");
         match self.run_build().await {
             Ok(output) => OperationView {
                 action: "rebuild".to_string(),
@@ -230,6 +446,7 @@ impl SupervisorManager {
     }
 
     pub async fn redeploy(&mut self) -> OperationView {
+        self.push_log("info", "redeploy requested");
         let managed_running = self.is_running_process_alive().await;
         if !managed_running && self.check_health().await {
             let _ = self.stop_external_on_target_port().await;
@@ -306,7 +523,7 @@ impl SupervisorManager {
         }
     }
 
-    async fn run_build(&self) -> anyhow::Result<String> {
+    async fn run_build(&mut self) -> anyhow::Result<String> {
         let output = Command::new("cargo")
             .arg("build")
             .arg("-p")
@@ -333,8 +550,10 @@ impl SupervisorManager {
         }
 
         if output.status.success() {
+            self.push_log("info", "build succeeded");
             return Ok(text);
         }
+        self.push_log("error", format!("build failed: status={}", output.status));
         Err(anyhow!("cargo build failed with status {}", output.status))
     }
 
@@ -355,6 +574,19 @@ impl SupervisorManager {
         buf[start..].to_string()
     }
 
+    pub fn read_supervisor_log_tail(&self, max_entries: usize) -> Vec<SupervisorLogEntry> {
+        let count = if max_entries == 0 {
+            self.logs.len()
+        } else {
+            max_entries.min(self.logs.len())
+        };
+        self.logs
+            .iter()
+            .skip(self.logs.len().saturating_sub(count))
+            .cloned()
+            .collect()
+    }
+
     fn resolve_target_log_path(&self) -> std::path::PathBuf {
         if self.cfg.target_log_file.is_absolute() {
             return self.cfg.target_log_file.clone();
@@ -364,17 +596,21 @@ impl SupervisorManager {
 
     async fn start_force_managed(&mut self) -> anyhow::Result<()> {
         if self.is_running_process_alive().await {
+            self.push_log("info", "start-force skipped: managed process already running");
             return Ok(());
         }
 
         let mut cmd = Command::new(&self.cfg.target_bin);
-        cmd.current_dir(&self.cfg.target_cwd)
-            .env("ORCH_PORT", self.cfg.target_port.to_string());
+        self.apply_target_command_env(&mut cmd);
         self.last_spawn_command = format!(
             "ORCH_PORT={} {} (cwd={})",
             self.cfg.target_port,
             self.cfg.target_bin,
             self.cfg.target_cwd.display()
+        );
+        self.push_log(
+            "info",
+            format!("start-force requested: {}", self.last_spawn_command),
         );
 
         let log_path = self.resolve_target_log_path();
@@ -392,23 +628,81 @@ impl SupervisorManager {
         cmd.stdout(Stdio::from(stdout_file));
         cmd.stderr(Stdio::from(stderr_file));
 
-        let child = cmd.spawn().with_context(|| {
-            format!(
-                "failed to spawn target: {} (cwd={})",
+        let child = cmd.spawn().map_err(|err| {
+            let msg = format!(
+                "failed to spawn target (force): {} (cwd={}): {}",
                 self.cfg.target_bin,
-                self.cfg.target_cwd.display()
-            )
+                self.cfg.target_cwd.display(),
+                err
+            );
+            self.push_log("error", msg.clone());
+            anyhow!(msg)
         })?;
+        let pid = child.id();
+        if let Some(pid_value) = pid {
+            if let Err(err) = self.attach_child_to_job(pid_value) {
+                self.push_log("error", format!("failed to attach spawned process to job: {err}"));
+                let mut doomed = child;
+                let _ = doomed.start_kill();
+                let _ = doomed.wait().await;
+                return Err(err);
+            }
+        } else {
+            let msg = "spawned target without pid (cannot enforce parent-child job binding)";
+            self.push_log("error", msg);
+            let mut doomed = child;
+            let _ = doomed.start_kill();
+            let _ = doomed.wait().await;
+            return Err(anyhow!(msg));
+        }
         self.child = Some(child);
         self.unhealthy_count = 0;
+        self.push_log(
+            "info",
+            format!(
+                "start-force succeeded: pid={} port={}",
+                pid.map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+                self.cfg.target_port
+            ),
+        );
         Ok(())
     }
 
+    fn apply_target_command_env(&self, cmd: &mut Command) {
+        cmd.current_dir(&self.cfg.target_cwd)
+            .env("ORCH_PORT", self.cfg.target_port.to_string());
+        if let Some(v) = &self.cfg.orch_host {
+            cmd.env("ORCH_HOST", v);
+        }
+        if let Some(v) = &self.cfg.orch_db_path {
+            cmd.env("ORCH_DB_PATH", v);
+        }
+        if let Some(v) = &self.cfg.orch_codex_bin {
+            cmd.env("ORCH_CODEX_BIN", v);
+        }
+        if let Some(v) = self.cfg.orch_port_start {
+            cmd.env("ORCH_PORT_START", v.to_string());
+        }
+        if let Some(v) = self.cfg.orch_port_end {
+            cmd.env("ORCH_PORT_END", v.to_string());
+        }
+        if let Some(v) = self.cfg.orch_takeover {
+            cmd.env("ORCH_TAKEOVER", if v { "1" } else { "0" });
+        }
+        if let Some(v) = self.cfg.orch_shutdown_timeout_sec {
+            cmd.env("ORCH_SHUTDOWN_TIMEOUT_SEC", v.to_string());
+        }
+    }
+
     #[cfg(windows)]
-    async fn stop_external_on_target_port(&self) -> anyhow::Result<()> {
+    async fn stop_external_on_target_port(&mut self) -> anyhow::Result<()> {
         let script = format!(
             "$port={}; $line=(netstat -ano -p tcp | Select-String -Pattern (':'+$port+'\\s+.*LISTENING\\s+')).Line | Select-Object -First 1; if (-not $line) {{ exit 0 }}; $targetPid=($line -split '\\s+')[-1]; if (-not $targetPid) {{ exit 0 }}; Stop-Process -Id $targetPid -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 600; if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {{ Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue }}",
             self.cfg.target_port
+        );
+        self.push_log(
+            "warn",
+            format!("attempting port takeover on {}", self.cfg.target_port),
         );
         let status = Command::new("powershell")
             .arg("-NoProfile")
@@ -419,8 +713,16 @@ impl SupervisorManager {
             .await
             .context("failed to execute port takeover command")?;
         if status.success() {
+            self.push_log(
+                "info",
+                format!("port takeover completed on {}", self.cfg.target_port),
+            );
             return Ok(());
         }
+        self.push_log(
+            "error",
+            format!("port takeover failed on {}", self.cfg.target_port),
+        );
         Err(anyhow!(
             "failed to stop external process on port {}",
             self.cfg.target_port
@@ -428,7 +730,7 @@ impl SupervisorManager {
     }
 
     #[cfg(not(windows))]
-    async fn stop_external_on_target_port(&self) -> anyhow::Result<()> {
+    async fn stop_external_on_target_port(&mut self) -> anyhow::Result<()> {
         // Best effort on non-Windows: try fuser if available.
         let target = format!("{}/tcp", self.cfg.target_port);
         let _ = Command::new("sh")
@@ -437,6 +739,106 @@ impl SupervisorManager {
             .status()
             .await;
         Ok(())
+    }
+
+    fn push_log(&mut self, level: &str, message: impl Into<String>) {
+        self.logs.push_back(SupervisorLogEntry {
+            ts: unix_now(),
+            level: level.to_string(),
+            message: message.into(),
+        });
+        while self.logs.len() > MAX_SUPERVISOR_LOG_ENTRIES {
+            let _ = self.logs.pop_front();
+        }
+    }
+
+    #[cfg(windows)]
+    fn attach_child_to_job(&mut self, pid: u32) -> anyhow::Result<()> {
+        let process = unsafe {
+            OpenProcess(
+                PROCESS_SET_QUOTA | PROCESS_TERMINATE,
+                0,
+                pid,
+            )
+        };
+        if process.is_null() {
+            return Err(anyhow!(
+                "OpenProcess failed for pid {}: {}",
+                pid,
+                std::io::Error::last_os_error()
+            ));
+        }
+        let ok = unsafe { AssignProcessToJobObject(self.job as _, process) } != 0;
+        unsafe { CloseHandle(process) };
+        if ok {
+            self.push_log("info", format!("attached pid={} to kill-on-close job", pid));
+            return Ok(());
+        }
+        Err(anyhow!(
+            "AssignProcessToJobObject failed for pid {}: {}",
+            pid,
+            std::io::Error::last_os_error()
+        ))
+    }
+
+    #[cfg(not(windows))]
+    fn attach_child_to_job(&mut self, _pid: u32) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for SupervisorManager {
+    fn drop(&mut self) {
+        if self.job != 0 {
+            unsafe { CloseHandle(self.job as _) };
+            self.job = 0;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn create_kill_on_close_job() -> anyhow::Result<usize> {
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        return Err(anyhow!(
+            "CreateJobObjectW failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let ok = unsafe {
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &mut info as *mut _ as *mut _,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    } != 0;
+    if ok {
+        return Ok(job as usize);
+    }
+
+    unsafe { CloseHandle(job) };
+    Err(anyhow!(
+        "SetInformationJobObject(KILL_ON_JOB_CLOSE) failed: {}",
+        std::io::Error::last_os_error()
+    ))
+}
+
+fn normalize_optional_text(value: Option<String>) -> Option<String> {
+    match value {
+        Some(v) => {
+            let t = v.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        None => None,
     }
 }
 

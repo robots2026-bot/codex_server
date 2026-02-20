@@ -2,17 +2,23 @@ mod config;
 mod manager;
 mod web;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
 
 use anyhow::Context;
-use tokio::{net::TcpListener, sync::Mutex, time::Duration};
+use tokio::{
+    net::TcpListener,
+    sync::{Mutex, oneshot},
+    time::Duration,
+};
 use tracing::info;
+use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 
 use crate::{config::SupervisorConfig, manager::SupervisorManager, web::AppState};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
+        .with_timer(ChinaTime)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "supervisor=info".into()),
@@ -21,11 +27,7 @@ async fn main() -> anyhow::Result<()> {
 
     let cfg = SupervisorConfig::from_env();
     let manager = Arc::new(Mutex::new(SupervisorManager::new(cfg.clone())?));
-
-    {
-        let mut guard = manager.lock().await;
-        guard.start().await.context("initial start failed")?;
-    }
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
     let monitor_manager = Arc::clone(&manager);
     let monitor_interval = Duration::from_secs(cfg.check_interval_sec);
@@ -42,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app_state = AppState {
         manager: Arc::clone(&manager),
+        shutdown_tx: Arc::new(Mutex::new(Some(shutdown_tx))),
     };
     let app = web::router(app_state);
     let addr = cfg.bind_addr();
@@ -50,13 +53,18 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind {addr}"))?;
 
     info!(
-        "supervisor listening on http://{} (target health {})",
+        "supervisor listening on http://{} (target health {}, monitor-only mode)",
         addr,
         cfg.health_url()
     );
     let manager_for_shutdown = Arc::clone(&manager);
     let shutdown = async move {
-        shutdown_signal().await;
+        tokio::select! {
+            _ = shutdown_signal() => {},
+            _ = async {
+                let _ = shutdown_rx.await;
+            } => {},
+        }
         let mut guard = manager_for_shutdown.lock().await;
         if let Err(err) = guard.stop().await {
             tracing::error!("failed to stop managed process during shutdown: {err}");
@@ -104,4 +112,42 @@ async fn shutdown_signal() {
     }
 
     info!("shutdown signal received, stopping supervisor gracefully");
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ChinaTime;
+
+impl FormatTime for ChinaTime {
+    fn format_time(&self, w: &mut Writer<'_>) -> std::fmt::Result {
+        const CN_OFFSET_SEC: i64 = 8 * 3600;
+        let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(v) => v.as_secs() as i64,
+            Err(_) => 0,
+        };
+        let cn = now + CN_OFFSET_SEC;
+        let days = cn.div_euclid(86_400);
+        let sec_of_day = cn.rem_euclid(86_400);
+        let (year, month, day) = civil_from_days(days);
+        let hour = sec_of_day / 3_600;
+        let minute = (sec_of_day % 3_600) / 60;
+        let second = sec_of_day % 60;
+        write!(
+            w,
+            "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}+08:00"
+        )
+    }
+}
+
+fn civil_from_days(days_since_unix_epoch: i64) -> (i32, u32, u32) {
+    let z = days_since_unix_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year as i32, m as u32, d as u32)
 }

@@ -11,14 +11,14 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn from_env() -> Self {
-        let host = env::var("ORCH_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+        let host = env::var("ORCH_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
         let port = env::var("ORCH_PORT")
             .ok()
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(3000);
         let bind_addr: SocketAddr = format!("{host}:{port}")
             .parse()
-            .unwrap_or(([127, 0, 0, 1], 3000).into());
+            .unwrap_or(([0, 0, 0, 0], 3000).into());
 
         let database_path =
             env::var("ORCH_DB_PATH").unwrap_or_else(|_| "data/orchestrator.db".to_string());

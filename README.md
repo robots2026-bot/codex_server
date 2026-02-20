@@ -15,7 +15,7 @@ cargo run -p codex_server
 
 Optional env vars:
 
-1. `ORCH_HOST` default `127.0.0.1`
+1. `ORCH_HOST` default `0.0.0.0`
 2. `ORCH_PORT` default `3000`
 3. `ORCH_DB_PATH` default `data/orchestrator.db`
 4. `ORCH_CODEX_BIN` default `codex`
@@ -52,22 +52,34 @@ cargo test
 
 ## Run supervisor (Rust)
 
+Main entry (Windows):
+
 ```powershell
-# start supervisor web/API on 3911 and monitor codex_server on 3011
-$env:SUP_BIND_PORT="3911"
-$env:SUP_TARGET_PORT="3011"
+.\start-supervisor.cmd
+```
+
+With custom ports:
+
+```powershell
+.\start-supervisor.cmd -SupervisorPort 3925 -TargetPort 3025
+```
+
+```powershell
+# start supervisor web/API on 3925 and monitor codex_server on 3025
+$env:SUP_BIND_PORT="3925"
+$env:SUP_TARGET_PORT="3025"
 $env:SUP_TARGET_BIN="target/debug/codex_server.exe"
 cargo run -p supervisor
 ```
 
-Supervisor page: `http://127.0.0.1:3911/`
+Supervisor page: `http://127.0.0.1:3925/`
 
 Optional env vars for supervisor:
 
-1. `SUP_BIND_HOST` default `127.0.0.1`
-2. `SUP_BIND_PORT` default `3911`
+1. `SUP_BIND_HOST` default `0.0.0.0`
+2. `SUP_BIND_PORT` default `3925`
 3. `SUP_TARGET_HOST` default `127.0.0.1`
-4. `SUP_TARGET_PORT` default `3011`
+4. `SUP_TARGET_PORT` default `3025`
 5. `SUP_TARGET_BIN` default `target/debug/codex_server.exe`
 6. `SUP_TARGET_PACKAGE` default `codex_server`
 7. `SUP_TARGET_CWD` default current workspace
@@ -119,8 +131,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action status
 powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action stop -Port 3011
 ```
 
-Run Rust supervisor via script:
+Run Rust supervisor via PowerShell script directly:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start-supervisor.ps1 -SupervisorPort 3911 -TargetPort 3011
+powershell -ExecutionPolicy Bypass -File .\scripts\start-supervisor.ps1 -SupervisorPort 3925 -TargetPort 3025
 ```

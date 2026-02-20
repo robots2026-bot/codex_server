@@ -13,20 +13,27 @@ pub struct SupervisorConfig {
     pub unhealthy_threshold: u32,
     pub restart_delay_sec: u64,
     pub target_log_file: PathBuf,
+    pub orch_host: Option<String>,
+    pub orch_db_path: Option<String>,
+    pub orch_codex_bin: Option<String>,
+    pub orch_port_start: Option<u16>,
+    pub orch_port_end: Option<u16>,
+    pub orch_takeover: Option<bool>,
+    pub orch_shutdown_timeout_sec: Option<u64>,
 }
 
 impl SupervisorConfig {
     pub fn from_env() -> Self {
-        let bind_host = env::var("SUP_BIND_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+        let bind_host = env::var("SUP_BIND_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
         let bind_port = env::var("SUP_BIND_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(3911);
+            .unwrap_or(3925);
         let target_host = env::var("SUP_TARGET_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
         let target_port = env::var("SUP_TARGET_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(3011);
+            .unwrap_or(3025);
         let target_bin = env::var("SUP_TARGET_BIN")
             .unwrap_or_else(|_| "target/debug/codex_server.exe".to_string());
         let target_package =
@@ -49,6 +56,22 @@ impl SupervisorConfig {
         let target_log_file = env::var("SUP_TARGET_LOG_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("data/supervisor-rs/target.log"));
+        let orch_host = env::var("ORCH_HOST").ok();
+        let orch_db_path = env::var("ORCH_DB_PATH").ok();
+        let orch_codex_bin = env::var("ORCH_CODEX_BIN").ok();
+        let orch_port_start = env::var("ORCH_PORT_START")
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok());
+        let orch_port_end = env::var("ORCH_PORT_END")
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok());
+        let orch_takeover = env::var("ORCH_TAKEOVER").ok().map(|v| {
+            let value = v.trim().to_ascii_lowercase();
+            matches!(value.as_str(), "1" | "true" | "yes" | "on")
+        });
+        let orch_shutdown_timeout_sec = env::var("ORCH_SHUTDOWN_TIMEOUT_SEC")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok());
 
         Self {
             bind_host,
@@ -62,6 +85,13 @@ impl SupervisorConfig {
             unhealthy_threshold,
             restart_delay_sec,
             target_log_file,
+            orch_host,
+            orch_db_path,
+            orch_codex_bin,
+            orch_port_start,
+            orch_port_end,
+            orch_takeover,
+            orch_shutdown_timeout_sec,
         }
     }
 

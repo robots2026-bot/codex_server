@@ -1,5 +1,6 @@
 param(
     [int]$Port = 3011,
+    [string]$BindHost = "0.0.0.0",
     [switch]$Background,
     [switch]$KillExisting
 )
@@ -30,12 +31,14 @@ try {
 
     if ($Background) {
         $env:ORCH_PORT = "$Port"
+        $env:ORCH_HOST = "$BindHost"
         $proc = Start-Process -FilePath $exePath -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
         Start-Sleep -Seconds 1
         $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -Method Get
-        Write-Output "Started codex_server in background. PID=$($proc.Id) PORT=$Port HEALTH=$health"
+        Write-Output "Started codex_server in background. PID=$($proc.Id) HOST=$BindHost PORT=$Port HEALTH=$health"
     } else {
         $env:ORCH_PORT = "$Port"
+        $env:ORCH_HOST = "$BindHost"
         & $exePath
     }
 }
