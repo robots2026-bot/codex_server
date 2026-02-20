@@ -668,7 +668,8 @@ createApp({
         if (conv && !pushedUser) {
           conv.messages.push({ role: "user", text: userDisplayText || "(图片)" });
         }
-        let assistantMsg = { role: "assistant", text: "..." };
+        // Do not show a "..." placeholder bubble while waiting for first streamed token.
+        let assistantMsg = { role: "assistant", text: "" };
         if (conv) {
           conv.messages.push(assistantMsg);
         }
@@ -684,7 +685,7 @@ createApp({
             this.syncUrlState();
             const last = conv.messages[conv.messages.length - 1];
             if (last !== assistantMsg) {
-              assistantMsg = { role: "assistant", text: "..." };
+              assistantMsg = { role: "assistant", text: "" };
               conv.messages.push(assistantMsg);
             }
           } else if (chunk.type === "event" && chunk.event) {
