@@ -207,6 +207,27 @@ impl ProcessManager {
         process.child.kill().await
     }
 
+    pub async fn stop_all(&self) -> anyhow::Result<()> {
+        let mut guard = self.processes.lock().await;
+        let mut all = HashMap::new();
+        std::mem::swap(&mut *guard, &mut all);
+        drop(guard);
+
+        let mut failures = Vec::new();
+        for (instance_id, mut process) in all {
+            if let Err(err) = process.child.kill().await {
+                failures.push(format!("{instance_id}: {err:#}"));
+            }
+        }
+        if failures.is_empty() {
+            return Ok(());
+        }
+        Err(anyhow::anyhow!(
+            "failed to stop some instances: {}",
+            failures.join("; ")
+        ))
+    }
+
     pub async fn get_running_info(&self, instance_id: &str) -> Option<RunningInfo> {
         let guard = self.processes.lock().await;
         guard.get(instance_id).map(|entry| RunningInfo {
@@ -316,5 +337,31 @@ mod tests {
         assert!(mgr.get_running_info("node-a").await.is_some());
         mgr.stop("node-a").await.expect("stop");
         assert!(mgr.get_running_info("node-a").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn stop_all_stops_everything() {
+        let mgr = ProcessManager::new_with_spawner(
+            "codex".to_string(),
+            18081,
+            18083,
+            Arc::new(MockSpawner {
+                next_pid: AtomicU32::new(3000),
+            }),
+        );
+        let _ = mgr
+            .start(&test_instance("node-a", Some(18081)), &[])
+            .await
+            .expect("start node-a");
+        let _ = mgr
+            .start(&test_instance("node-b", Some(18082)), &[])
+            .await
+            .expect("start node-b");
+        assert!(mgr.get_running_info("node-a").await.is_some());
+        assert!(mgr.get_running_info("node-b").await.is_some());
+
+        mgr.stop_all().await.expect("stop all");
+        assert!(mgr.get_running_info("node-a").await.is_none());
+        assert!(mgr.get_running_info("node-b").await.is_none());
     }
 }

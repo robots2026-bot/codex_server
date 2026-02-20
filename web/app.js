@@ -13,6 +13,7 @@ createApp({
       instanceDrawerOpen: false,
       instanceActionOpen: false,
       instanceDetailOpen: false,
+      stopConfirmOpen: false,
       dirPickerOpen: false,
       moreMenuOpen: false,
       settingsOpen: false,
@@ -496,6 +497,15 @@ createApp({
       } finally {
         this.loading.stop = false;
       }
+    },
+    openStopConfirm() {
+      if (!this.selectedInstance?.running || this.loading.stop) return;
+      this.instanceActionOpen = false;
+      this.stopConfirmOpen = true;
+    },
+    async confirmStopInstance() {
+      this.stopConfirmOpen = false;
+      await this.stopInstance();
     },
     async createConversation(instanceId, silent = false, model = null) {
       const targetId = instanceId || this.selectedInstanceId;

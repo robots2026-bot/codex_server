@@ -70,7 +70,7 @@
                   </button>
                   <button
                     class="warn"
-                    @click="stopInstance(); instanceActionOpen = false"
+                    @click="openStopConfirm()"
                     :disabled="loading.stop || !selectedInstance.running"
                   >
                     停止
@@ -303,6 +303,22 @@
             <div><strong>端口：</strong>{{ selectedInstance.configured_port ?? '自动分配' }}</div>
             <div><strong>PID：</strong>{{ selectedInstance.pid ?? '无' }}</div>
             <div><strong>会话ID：</strong>{{ selectedInstance.active_conversation_id || '无' }}</div>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-mask" v-if="stopConfirmOpen" @click.self="stopConfirmOpen = false">
+        <section class="modal">
+          <header>
+            <h3>确认停止监控</h3>
+            <button class="ghost" @click="stopConfirmOpen = false">取消</button>
+          </header>
+          <div class="stack">
+            <div>确认停止当前实例监控？</div>
+            <div class="row">
+              <button class="ghost" @click="stopConfirmOpen = false">取消</button>
+              <button class="warn" @click="confirmStopInstance" :disabled="loading.stop">确认停止</button>
+            </div>
           </div>
         </section>
       </div>
