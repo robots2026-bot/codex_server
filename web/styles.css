@@ -556,6 +556,78 @@ button.ghost {
   background: var(--warn);
 }
 
+@media (min-width: 981px) {
+  .shell {
+    grid-template-columns: 340px 1fr;
+    height: 100dvh;
+    padding: 10px;
+    gap: 10px;
+    overflow: hidden;
+    width: min(1120px, 100%);
+    margin: 0 auto;
+  }
+  .workspace {
+    min-height: 0;
+  }
+  .workspace-head {
+    padding: 10px;
+    gap: 8px;
+    flex-direction: row;
+    align-items: center;
+  }
+  .workspace-title-row {
+    flex: 1;
+  }
+  .drawer-tab-btn.in-head {
+    display: none;
+  }
+  .shell.sidebar-collapsed .drawer-tab-btn.in-head {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .workspace-head .row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .workspace-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspace-head .row button {
+    min-height: 42px;
+    padding: 8px 6px;
+    font-size: 0.86rem;
+  }
+  .chat-area {
+    grid-template-rows: 1fr auto auto auto;
+    height: 88dvh;
+    min-height: 0;
+    gap: 8px;
+    padding: 8px;
+  }
+  .messages {
+    padding: 8px;
+  }
+  .msg {
+    max-width: 92%;
+  }
+  .composer {
+    gap: 8px;
+  }
+  .composer textarea {
+    min-height: 88px;
+    max-height: 30dvh;
+  }
+  .events {
+    margin-bottom: 2px;
+  }
+  .action-menu {
+    width: min(56vw, 132px);
+    right: 0;
+    left: auto;
+  }
+}
+
 @media (max-width: 980px) {
   .shell {
     grid-template-columns: 1fr;

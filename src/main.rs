@@ -1,4 +1,8 @@
-use std::{net::SocketAddr, process::Command, time::Duration};
+use std::{
+    net::SocketAddr,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context;
 use codex_server::{build_router, build_state, config::AppConfig};
@@ -77,16 +81,23 @@ async fn bind_listener_with_optional_takeover(addr: SocketAddr) -> anyhow::Resul
                         ));
                     }
                     warn!("taking over {} by terminating pid {}", addr, pid);
-                    kill_process_tree(pid)?;
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    return TcpListener::bind(addr)
-                        .await
-                        .with_context(|| format!("failed to bind {addr} after takeover"));
+                    if let Err(kill_err) = kill_process_tree(pid) {
+                        warn!("taskkill for pid {} failed during takeover: {}", pid, kill_err);
+                    }
+                } else {
+                    warn!(
+                        "port {} is in use but netstat did not yield a concrete pid; fallback takeover will be attempted",
+                        addr
+                    );
                 }
-                return Err(anyhow::anyhow!(
-                    "port {} is in use but could not resolve owning pid for takeover",
-                    addr
-                ));
+                if let Err(ps_err) = takeover_port_with_powershell(addr.port()) {
+                    warn!(
+                        "powershell fallback takeover for port {} failed: {}",
+                        addr.port(),
+                        ps_err
+                    );
+                }
+                return bind_listener_with_retry(addr, Duration::from_secs(6)).await;
             }
 
             #[cfg(not(windows))]
@@ -98,6 +109,29 @@ async fn bind_listener_with_optional_takeover(addr: SocketAddr) -> anyhow::Resul
             }
         }
         Err(err) => Err(err.into()),
+    }
+}
+
+async fn bind_listener_with_retry(addr: SocketAddr, total_timeout: Duration) -> anyhow::Result<TcpListener> {
+    let deadline = Instant::now() + total_timeout;
+    loop {
+        match TcpListener::bind(addr).await {
+            Ok(listener) => return Ok(listener),
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                let owner = describe_listening_owner(addr.port()).unwrap_or_else(|| "unknown".to_string());
+                return Err(anyhow::anyhow!(
+                    "failed to bind {} after takeover attempts (timeout {:?}); owner={}; err={}",
+                    addr,
+                    total_timeout,
+                    owner,
+                    err
+                ));
+            }
+            Err(err) => return Err(err.into()),
+        }
     }
 }
 
@@ -151,6 +185,53 @@ fn kill_process_tree(pid: u32) -> anyhow::Result<()> {
         pid,
         status
     ))
+}
+
+#[cfg(windows)]
+fn takeover_port_with_powershell(port: u16) -> anyhow::Result<()> {
+    let script = format!(
+        "$port={port}; \
+         $line=(netstat -ano -p tcp | Select-String -Pattern (':'+$port+'\\s+.*LISTENING\\s+')).Line | Select-Object -First 1; \
+         if (-not $line) {{ exit 0 }}; \
+         $pid=($line -split '\\s+')[-1]; \
+         if (-not $pid) {{ exit 0 }}; \
+         Stop-Process -Id $pid -ErrorAction SilentlyContinue; \
+         Start-Sleep -Milliseconds 500; \
+         if (Get-Process -Id $pid -ErrorAction SilentlyContinue) {{ Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue }}; \
+         exit 0"
+    );
+    let status = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .status()
+        .context("failed to execute powershell takeover helper")?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(anyhow::anyhow!(
+        "powershell takeover helper exited with status {}",
+        status
+    ))
+}
+
+#[cfg(windows)]
+fn describe_listening_owner(port: u16) -> Option<String> {
+    let output = Command::new("netstat")
+        .args(["-ano", "-p", "tcp"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let needle = format!(":{port}");
+    text.lines()
+        .find(|line| line.contains(&needle) && line.contains("LISTENING"))
+        .map(|line| line.trim().to_string())
+}
+
+#[cfg(not(windows))]
+fn describe_listening_owner(_port: u16) -> Option<String> {
+    None
 }
 
 async fn shutdown_signal() {

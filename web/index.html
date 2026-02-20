@@ -180,7 +180,16 @@
         <section class="modal">
           <header>
             <h3>实例列表</h3>
-            <button class="ghost" @click="instanceDrawerOpen = false">关闭</button>
+            <div class="row">
+              <button
+                v-if="sidebarCollapsed"
+                class="ghost"
+                @click="sidebarCollapsed = false; instanceDrawerOpen = false"
+              >
+                展开侧栏
+              </button>
+              <button class="ghost" @click="instanceDrawerOpen = false">关闭</button>
+            </div>
           </header>
           <div class="tree drawer-tree">
             <div
