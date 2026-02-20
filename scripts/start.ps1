@@ -27,7 +27,7 @@ if ($KillExisting) {
 
 Push-Location $repoRoot
 try {
-    cargo build --quiet
+    cargo build
 
     if ($Background) {
         $env:ORCH_PORT = "$Port"

@@ -52,16 +52,16 @@ cargo test
 
 ## Run supervisor (Rust)
 
-Main entry (Windows):
+Main entry:
 
 ```powershell
-.\start-supervisor.cmd
+.\start-supervisor.ps1
 ```
 
 With custom ports:
 
 ```powershell
-.\start-supervisor.cmd -SupervisorPort 3925 -TargetPort 3025
+.\start-supervisor.ps1 -SupervisorPort 3925 -TargetPort 3025 -KillExisting
 ```
 
 ```powershell
@@ -78,7 +78,7 @@ Optional env vars for supervisor:
 
 1. `SUP_BIND_HOST` default `0.0.0.0`
 2. `SUP_BIND_PORT` default `3925`
-3. `SUP_TARGET_HOST` default `127.0.0.1`
+3. `SUP_TARGET_HOST` default `0.0.0.0`
 4. `SUP_TARGET_PORT` default `3025`
 5. `SUP_TARGET_BIN` default `target/debug/codex_server.exe`
 6. `SUP_TARGET_PACKAGE` default `codex_server`

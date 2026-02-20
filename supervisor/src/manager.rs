@@ -237,19 +237,6 @@ impl SupervisorManager {
         Ok(())
     }
 
-    pub async fn restart(&mut self, reason: &str) -> anyhow::Result<()> {
-        self.push_log("info", format!("restart requested: reason={reason}"));
-        self.stop().await?;
-        sleep(Duration::from_secs(self.cfg.restart_delay_sec)).await;
-        self.start().await?;
-        self.restart_count += 1;
-        self.last_restart = Some(RestartRecord {
-            ts: unix_now(),
-            reason: reason.to_string(),
-        });
-        Ok(())
-    }
-
     pub async fn restart_takeover(&mut self, reason: &str) -> anyhow::Result<()> {
         self.push_log("info", format!("restart takeover requested: reason={reason}"));
         let managed_running = self.is_running_process_alive().await;

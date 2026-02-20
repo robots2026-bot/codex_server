@@ -168,85 +168,87 @@ const INDEX_HTML: &str = r#"<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Codex Supervisor</title>
   <style>
-    :root { --bg:#f2f5f9; --panel:#fff; --line:#d8e0ea; --ink:#102033; --muted:#5a6d82; --ok:#147a47; --bad:#b9372b; }
+    :root { --bg:#edf2f7; --panel:#fff; --line:#d8e0ea; --ink:#102033; --muted:#5a6d82; --ok:#147a47; --bad:#b9372b; --warn:#9a6700; }
     * { box-sizing: border-box; }
-    body { margin:0; font-family: "Segoe UI", "Noto Sans SC", sans-serif; background:var(--bg); color:var(--ink); }
-    main { max-width:920px; margin:20px auto; padding:0 12px; }
-    .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; }
-    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-    button { border:1px solid var(--line); background:#fff; border-radius:10px; padding:8px 12px; cursor:pointer; }
+    body { margin:0; font-family: "Segoe UI", "Noto Sans SC", sans-serif; background:linear-gradient(180deg,#f6f8fb 0%,#edf2f7 100%); color:var(--ink); }
+    main { max-width:1080px; margin:0 auto; padding:12px; display:grid; gap:12px; min-width:0; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; box-shadow:0 1px 2px rgba(16,32,51,.06); min-width:0; overflow:hidden; }
+    .head { display:flex; justify-content:space-between; gap:10px; align-items:center; margin-bottom:8px; }
+    .head h2,.head h3 { margin:0; font-size:17px; }
+    .hint { color:var(--muted); font-size:12px; }
+    .action-grid { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:8px; }
+    button { border:1px solid var(--line); background:#fff; border-radius:10px; padding:10px 8px; cursor:pointer; font-weight:600; min-height:40px; }
     button:hover { background:#f6fbff; }
-    .meta { color:var(--muted); font-size:13px; }
+    .danger { border-color:#f1b1a8; color:#842a1d; }
+    .meta { color:var(--muted); font-size:13px; margin-top:6px; }
     .ok { color:var(--ok); font-weight:700; }
     .bad { color:var(--bad); font-weight:700; }
-    pre { background:#f8fbff; border:1px solid var(--line); border-radius:10px; padding:10px; overflow:auto; }
+    .status-line { background:#f8fbff; border:1px solid var(--line); border-radius:10px; padding:10px; }
+    details { margin-top:8px; }
+    details > summary { cursor:pointer; color:var(--muted); font-size:13px; }
+    .log-grid { display:grid; grid-template-columns:1fr; gap:10px; min-width:0; }
+    .log-grid > div { min-width:0; }
+    pre { background:#f8fbff; border:1px solid var(--line); border-radius:10px; padding:10px; overflow:auto; margin:8px 0 0; font-size:12px; line-height:1.45; width:100%; max-width:100%; min-width:0; }
+    #json, #supervisor_logs, #target_logs, #oplog { white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+    #supervisor_logs, #target_logs { min-height:180px; max-height:320px; }
+    #oplog { min-height:120px; max-height:220px; }
+    @media (min-width: 860px) {
+      .action-grid { grid-template-columns: repeat(4, minmax(0,1fr)); }
+      .log-grid { grid-template-columns:1fr 1fr; }
+      main { padding:16px; }
+      .card { padding:14px; }
+    }
   </style>
 </head>
 <body>
   <main>
     <div class="card">
-      <h2>Codex Server Supervisor</h2>
-      <div class="row" style="margin-bottom:10px;">
+      <div class="head">
+        <h2>Supervisor 控制台</h2>
+        <span class="hint">移动端优化布局</span>
+      </div>
+      <div class="action-grid">
         <button onclick="act('start')">Start</button>
         <button onclick="act('stop')">Stop</button>
         <button onclick="act('restart')">Restart</button>
-        <button onclick="act('check')">Force Health Check</button>
+        <button onclick="act('check')">Health Check</button>
         <button onclick="runBuild()">Rebuild</button>
         <button onclick="runRedeploy()">Redeploy</button>
-        <button onclick="stopSupervisor()" style="border-color:#f1b1a8;color:#842a1d;">Stop Supervisor</button>
         <button onclick="refreshStatus()">Refresh</button>
+        <button onclick="stopSupervisor()" class="danger">Stop Supervisor</button>
       </div>
-      <div class="meta" id="summary">loading...</div>
+    </div>
+    <div class="card">
+      <div class="head"><h3>运行状态</h3></div>
+      <div class="status-line" id="summary">loading...</div>
       <div class="meta" id="cmdline" style="margin-top:6px;"></div>
       <div class="meta" id="logfile" style="margin-top:4px;"></div>
-      <h3 style="margin:12px 0 8px;">Codex Server 参数配置</h3>
-      <div class="row">
-        <input id="cfg_target_host" placeholder="target host" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;" />
-        <input id="cfg_target_port" type="number" placeholder="target port" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;width:120px;" />
-        <input id="cfg_target_bin" placeholder="target bin" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;min-width:280px;" />
+      <details>
+        <summary>查看完整状态 JSON</summary>
+        <pre id="json"></pre>
+      </details>
+    </div>
+    <div class="card">
+      <div class="head"><h3>日志</h3><span class="hint">每 3 秒自动刷新</span></div>
+      <div class="log-grid">
+        <div>
+          <div class="hint">Supervisor Logs</div>
+          <pre id="supervisor_logs"></pre>
+        </div>
+        <div>
+          <div class="hint">Target Logs</div>
+          <pre id="target_logs"></pre>
+        </div>
       </div>
-      <div class="row" style="margin-top:8px;">
-        <input id="cfg_target_cwd" placeholder="target cwd" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;min-width:320px;" />
-        <input id="cfg_target_log_file" placeholder="target log file" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;min-width:260px;" />
-      </div>
-      <div class="row" style="margin-top:8px;">
-        <input id="cfg_orch_host" placeholder="ORCH_HOST" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;" />
-        <input id="cfg_orch_db_path" placeholder="ORCH_DB_PATH" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;min-width:280px;" />
-        <input id="cfg_orch_codex_bin" placeholder="ORCH_CODEX_BIN" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;min-width:220px;" />
-      </div>
-      <div class="row" style="margin-top:8px;">
-        <input id="cfg_orch_port_start" type="number" placeholder="ORCH_PORT_START" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;width:150px;" />
-        <input id="cfg_orch_port_end" type="number" placeholder="ORCH_PORT_END" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;width:150px;" />
-        <input id="cfg_orch_shutdown_timeout_sec" type="number" placeholder="ORCH_SHUTDOWN_TIMEOUT_SEC" style="padding:8px;border:1px solid #d8e0ea;border-radius:8px;width:220px;" />
-        <label style="display:flex;gap:6px;align-items:center;">
-          <input id="cfg_orch_takeover" type="checkbox" />
-          ORCH_TAKEOVER
-        </label>
-      </div>
-      <div class="row" style="margin-top:8px;">
-        <button onclick="saveConfig()">保存配置</button>
-        <button onclick="loadConfig()">重新加载配置</button>
-      </div>
-      <pre id="json"></pre>
-      <h3 style="margin:12px 0 8px;">Supervisor Logs</h3>
-      <pre id="supervisor_logs" style="margin-top:8px;max-height:220px;"></pre>
-      <h3 style="margin:12px 0 8px;">Target Logs</h3>
-      <pre id="target_logs" style="margin-top:8px;max-height:220px;"></pre>
-      <h3 style="margin:12px 0 8px;">Operation Output</h3>
-      <pre id="oplog" style="margin-top:8px;"></pre>
+    </div>
+    <div class="card">
+      <div class="head"><h3>操作输出</h3><span class="hint">单次 API 返回</span></div>
+      <pre id="oplog"></pre>
     </div>
   </main>
   <script>
     async function api(path, method = 'GET') {
       const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }});
-      return await r.json();
-    }
-    async function apiPost(path, body) {
-      const r = await fetch(path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body || {})
-      });
       return await r.json();
     }
     function fmt(data) {
@@ -262,65 +264,6 @@ const INDEX_HTML: &str = r#"<!doctype html>
       document.getElementById('cmdline').textContent = `spawn: ${data.last_spawn_command || '(none)'}`;
       document.getElementById('logfile').textContent = `log file: ${data.target_log_file || '(none)'}`;
       document.getElementById('json').textContent = JSON.stringify(data, null, 2);
-    }
-    function setVal(id, value) {
-      const el = document.getElementById(id);
-      if (!el) return;
-      if (el.type === 'checkbox') {
-        el.checked = !!value;
-        return;
-      }
-      el.value = value ?? '';
-    }
-    function getVal(id) {
-      const el = document.getElementById(id);
-      if (!el) return null;
-      if (el.type === 'checkbox') return !!el.checked;
-      const raw = (el.value || '').trim();
-      return raw === '' ? null : raw;
-    }
-    function getNum(id) {
-      const raw = getVal(id);
-      if (raw === null) return null;
-      const n = Number(raw);
-      return Number.isFinite(n) ? n : null;
-    }
-    async function loadConfig() {
-      const resp = await api('/api/config');
-      const c = resp.data || {};
-      setVal('cfg_target_host', c.target_host);
-      setVal('cfg_target_port', c.target_port);
-      setVal('cfg_target_bin', c.target_bin);
-      setVal('cfg_target_cwd', c.target_cwd);
-      setVal('cfg_target_log_file', c.target_log_file);
-      setVal('cfg_orch_host', c.orch_host);
-      setVal('cfg_orch_db_path', c.orch_db_path);
-      setVal('cfg_orch_codex_bin', c.orch_codex_bin);
-      setVal('cfg_orch_port_start', c.orch_port_start);
-      setVal('cfg_orch_port_end', c.orch_port_end);
-      setVal('cfg_orch_shutdown_timeout_sec', c.orch_shutdown_timeout_sec);
-      setVal('cfg_orch_takeover', c.orch_takeover);
-    }
-    async function saveConfig() {
-      const payload = {
-        target_host: getVal('cfg_target_host'),
-        target_port: getNum('cfg_target_port'),
-        target_bin: getVal('cfg_target_bin'),
-        target_cwd: getVal('cfg_target_cwd'),
-        target_log_file: getVal('cfg_target_log_file'),
-        orch_host: getVal('cfg_orch_host'),
-        orch_db_path: getVal('cfg_orch_db_path'),
-        orch_codex_bin: getVal('cfg_orch_codex_bin'),
-        orch_port_start: getNum('cfg_orch_port_start'),
-        orch_port_end: getNum('cfg_orch_port_end'),
-        orch_shutdown_timeout_sec: getNum('cfg_orch_shutdown_timeout_sec'),
-        orch_takeover: getVal('cfg_orch_takeover'),
-      };
-      const resp = await apiPost('/api/config', payload);
-      document.getElementById('oplog').textContent = JSON.stringify(resp.data, null, 2);
-      await loadConfig();
-      await refreshStatus();
-      await refreshLogs();
     }
     async function act(name) {
       await api(`/api/${name}`, 'POST');
@@ -374,7 +317,6 @@ const INDEX_HTML: &str = r#"<!doctype html>
     setInterval(async () => { await refreshStatus(); }, 3000);
     setInterval(async () => { await refreshLogs(); }, 3000);
     refreshStatus();
-    loadConfig();
     refreshLogs();
   </script>
 </body>

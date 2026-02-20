@@ -11,33 +11,19 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $exePath = Join-Path $repoRoot "target\debug\supervisor.exe"
 
-function Invoke-CargoBuildQuiet {
+function Invoke-CargoBuild {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Package
     )
-    $tmpOut = [System.IO.Path]::GetTempFileName()
-    $tmpErr = [System.IO.Path]::GetTempFileName()
+    Push-Location $repoRoot
     try {
-        $proc = Start-Process -FilePath "cargo" `
-            -ArgumentList @("build", "-p", $Package, "--quiet") `
-            -WorkingDirectory $repoRoot `
-            -NoNewWindow `
-            -RedirectStandardOutput $tmpOut `
-            -RedirectStandardError $tmpErr `
-            -PassThru `
-            -Wait
-        if ($proc.ExitCode -ne 0) {
-            $outText = ""
-            if (Test-Path $tmpOut) { $outText += (Get-Content $tmpOut -Raw -ErrorAction SilentlyContinue) }
-            if (Test-Path $tmpErr) { $outText += (Get-Content $tmpErr -Raw -ErrorAction SilentlyContinue) }
-            if ($outText) {
-                Write-Host $outText
-            }
-            throw "cargo build -p $Package failed with exit code $($proc.ExitCode)"
+        & cargo build -p $Package
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build -p $Package failed with exit code $LASTEXITCODE"
         }
     } finally {
-        Remove-Item $tmpOut, $tmpErr -ErrorAction SilentlyContinue
+        Pop-Location
     }
 }
 
@@ -48,9 +34,9 @@ if ($KillExisting) {
 Push-Location $repoRoot
 try {
     Write-Output "Building codex_server..."
-    Invoke-CargoBuildQuiet -Package "codex_server"
+    Invoke-CargoBuild -Package "codex_server"
     Write-Output "Building supervisor..."
-    Invoke-CargoBuildQuiet -Package "supervisor"
+    Invoke-CargoBuild -Package "supervisor"
 
     $env:SUP_BIND_HOST = "$BindHost"
     $env:SUP_BIND_PORT = "$SupervisorPort"

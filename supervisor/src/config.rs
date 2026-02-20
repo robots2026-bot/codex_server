@@ -29,7 +29,7 @@ impl SupervisorConfig {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(3925);
-        let target_host = env::var("SUP_TARGET_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+        let target_host = env::var("SUP_TARGET_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
         let target_port = env::var("SUP_TARGET_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
