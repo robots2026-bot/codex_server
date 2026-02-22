@@ -18,7 +18,7 @@ async fn main() -> anyhow::Result<()> {
     let process_manager = state.process_manager.clone();
     let app = build_router(state);
     let addr: SocketAddr = config.bind_addr;
-    let listener = bind_listener_with_optional_takeover(addr).await?;
+    let listener = bind_listener_with_takeover(addr).await?;
     info!("listening on http://{}", addr);
     let shutdown_timeout_sec = std::env::var("ORCH_SHUTDOWN_TIMEOUT_SEC")
         .ok()
@@ -59,17 +59,10 @@ fn init_tracing() {
     fmt().with_env_filter(filter).init();
 }
 
-async fn bind_listener_with_optional_takeover(addr: SocketAddr) -> anyhow::Result<TcpListener> {
+async fn bind_listener_with_takeover(addr: SocketAddr) -> anyhow::Result<TcpListener> {
     match TcpListener::bind(addr).await {
         Ok(listener) => return Ok(listener),
         Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-            if !env_flag_enabled("ORCH_TAKEOVER") {
-                return Err(anyhow::anyhow!(
-                    "port {} is already in use; set ORCH_TAKEOVER=1 to force takeover",
-                    addr
-                ));
-            }
-
             #[cfg(windows)]
             {
                 if let Some(pid) = find_listening_pid(addr.port())? {
@@ -103,7 +96,7 @@ async fn bind_listener_with_optional_takeover(addr: SocketAddr) -> anyhow::Resul
             #[cfg(not(windows))]
             {
                 return Err(anyhow::anyhow!(
-                    "port {} is in use; ORCH_TAKEOVER is currently only implemented on windows",
+                    "port {} is in use; automatic takeover is currently only implemented on windows",
                     addr
                 ));
             }
@@ -133,16 +126,6 @@ async fn bind_listener_with_retry(addr: SocketAddr, total_timeout: Duration) -> 
             Err(err) => return Err(err.into()),
         }
     }
-}
-
-fn env_flag_enabled(name: &str) -> bool {
-    matches!(
-        std::env::var(name)
-            .ok()
-            .as_deref()
-            .map(|v| v.trim().to_ascii_lowercase()),
-        Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on")
-    )
 }
 
 #[cfg(windows)]

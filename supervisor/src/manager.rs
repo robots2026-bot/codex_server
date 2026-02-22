@@ -78,7 +78,6 @@ pub struct RuntimeConfigView {
     pub orch_codex_bin: Option<String>,
     pub orch_port_start: Option<u16>,
     pub orch_port_end: Option<u16>,
-    pub orch_takeover: Option<bool>,
     pub orch_shutdown_timeout_sec: Option<u64>,
 }
 
@@ -95,7 +94,6 @@ pub struct RuntimeConfigUpdate {
     pub orch_codex_bin: Option<String>,
     pub orch_port_start: Option<u16>,
     pub orch_port_end: Option<u16>,
-    pub orch_takeover: Option<bool>,
     pub orch_shutdown_timeout_sec: Option<u64>,
 }
 
@@ -349,7 +347,6 @@ impl SupervisorManager {
             orch_codex_bin: self.cfg.orch_codex_bin.clone(),
             orch_port_start: self.cfg.orch_port_start,
             orch_port_end: self.cfg.orch_port_end,
-            orch_takeover: self.cfg.orch_takeover,
             orch_shutdown_timeout_sec: self.cfg.orch_shutdown_timeout_sec,
         }
     }
@@ -391,9 +388,6 @@ impl SupervisorManager {
         }
         if patch.orch_port_end.is_some() {
             self.cfg.orch_port_end = patch.orch_port_end;
-        }
-        if patch.orch_takeover.is_some() {
-            self.cfg.orch_takeover = patch.orch_takeover;
         }
         if patch.orch_shutdown_timeout_sec.is_some() {
             self.cfg.orch_shutdown_timeout_sec = patch.orch_shutdown_timeout_sec;
@@ -672,9 +666,6 @@ impl SupervisorManager {
         }
         if let Some(v) = self.cfg.orch_port_end {
             cmd.env("ORCH_PORT_END", v.to_string());
-        }
-        if let Some(v) = self.cfg.orch_takeover {
-            cmd.env("ORCH_TAKEOVER", if v { "1" } else { "0" });
         }
         if let Some(v) = self.cfg.orch_shutdown_timeout_sec {
             cmd.env("ORCH_SHUTDOWN_TIMEOUT_SEC", v.to_string());

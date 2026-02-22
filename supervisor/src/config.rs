@@ -18,7 +18,6 @@ pub struct SupervisorConfig {
     pub orch_codex_bin: Option<String>,
     pub orch_port_start: Option<u16>,
     pub orch_port_end: Option<u16>,
-    pub orch_takeover: Option<bool>,
     pub orch_shutdown_timeout_sec: Option<u64>,
 }
 
@@ -65,10 +64,6 @@ impl SupervisorConfig {
         let orch_port_end = env::var("ORCH_PORT_END")
             .ok()
             .and_then(|v| v.parse::<u16>().ok());
-        let orch_takeover = env::var("ORCH_TAKEOVER").ok().map(|v| {
-            let value = v.trim().to_ascii_lowercase();
-            matches!(value.as_str(), "1" | "true" | "yes" | "on")
-        });
         let orch_shutdown_timeout_sec = env::var("ORCH_SHUTDOWN_TIMEOUT_SEC")
             .ok()
             .and_then(|v| v.parse::<u64>().ok());
@@ -90,7 +85,6 @@ impl SupervisorConfig {
             orch_codex_bin,
             orch_port_start,
             orch_port_end,
-            orch_takeover,
             orch_shutdown_timeout_sec,
         }
     }
