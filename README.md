@@ -2,6 +2,11 @@
 
 Rust Web orchestrator for managing multiple `codex app-server` instances.
 
+文档：
+
+1. `docs/监控程序使用说明.md`
+2. `docs/监控程序稳定性方案.md`
+
 ## Project layout
 
 1. `codex_server` (root crate): main orchestrator service + web UI.
@@ -16,7 +21,7 @@ cargo run -p codex_server
 Optional env vars:
 
 1. `ORCH_HOST` default `0.0.0.0`
-2. `ORCH_PORT` default `3000`
+2. `ORCH_PORT` default `3025`
 3. `ORCH_DB_PATH` default `data/orchestrator.db`
 4. `ORCH_CODEX_BIN` default `codex`
 5. `ORCH_PORT_START` default `18081`
@@ -98,25 +103,31 @@ Supervisor API:
 6. `POST /api/rebuild` (manual compile trigger)
 7. `POST /api/redeploy` (stop -> build -> start)
 8. `GET /api/logs` (tail target process logs)
+9. `POST /api/repair-network-stack` (run `netsh winsock reset` + `netsh int ip reset`, reboot required)
+
+Notes for `POST /api/repair-network-stack`:
+
+1. Run supervisor as Administrator, otherwise `netsh` may fail with access denied.
+2. Even when command returns success, Windows reboot is still required to take effect.
 
 ## Scripts
 
 Start in foreground:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Port 3011
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Port 3025
 ```
 
 Start in background:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Port 3011 -Background -KillExisting
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Port 3025 -Background -KillExisting
 ```
 
 Self-test (start + checks + stop):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\self-test.ps1 -Port 3011
+powershell -ExecutionPolicy Bypass -File .\scripts\self-test.ps1 -Port 3025
 ```
 
 Supervisor (restart + monitor):
@@ -124,11 +135,11 @@ Supervisor (restart + monitor):
 ```powershell
 # legacy powershell watchdog script (process-level)
 # one-time build + start monitor loop
-powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action monitor -Port 3011 -Build
+powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action monitor -Port 3025 -Build
 
 # status / stop (another terminal)
-powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action status -Port 3011
-powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action stop -Port 3011
+powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action status -Port 3025
+powershell -ExecutionPolicy Bypass -File .\scripts\supervisor.ps1 -Action stop -Port 3025
 ```
 
 Run Rust supervisor via PowerShell script directly:
