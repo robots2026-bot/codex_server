@@ -1,5 +1,5 @@
 param(
-    [int]$Port = 3011
+    [int]$Port = 3025
 )
 
 $ErrorActionPreference = "Stop"

@@ -1,5 +1,5 @@
 param(
-    [int]$Port = 3011,
+    [int]$Port = 3025,
     [string]$BindHost = "0.0.0.0",
     [switch]$Background,
     [switch]$KillExisting

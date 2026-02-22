@@ -15,10 +15,10 @@ impl AppConfig {
         let port = env::var("ORCH_PORT")
             .ok()
             .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(3000);
+            .unwrap_or(3025);
         let bind_addr: SocketAddr = format!("{host}:{port}")
             .parse()
-            .unwrap_or(([0, 0, 0, 0], 3000).into());
+            .unwrap_or(([0, 0, 0, 0], 3025).into());
 
         let database_path =
             env::var("ORCH_DB_PATH").unwrap_or_else(|_| "data/orchestrator.db".to_string());

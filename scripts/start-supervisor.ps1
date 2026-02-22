@@ -1,7 +1,7 @@
 param(
     [string]$BindHost = "0.0.0.0",
     [int]$SupervisorPort = 3925,
-    [string]$TargetHost = "127.0.0.1",
+    [string]$TargetHost = "0.0.0.0",
     [int]$TargetPort = 3025,
     [switch]$Background,
     [switch]$KillExisting

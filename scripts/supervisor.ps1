@@ -1,7 +1,7 @@
 param(
     [ValidateSet("monitor", "start", "stop", "status")]
     [string]$Action = "monitor",
-    [int]$Port = 3011,
+    [int]$Port = 3025,
     [int]$CheckIntervalSec = 5,
     [int]$RestartDelaySec = 2,
     [int]$UnhealthyThreshold = 3,
