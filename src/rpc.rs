@@ -380,7 +380,10 @@ fn extract_list_conversations(
             .get("modelProvider")
             .and_then(Value::as_str)
             .map(ToString::to_string);
-        let cwd = item.get("cwd").and_then(Value::as_str).map(ToString::to_string);
+        let cwd = item
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
         let path = item
             .get("path")
             .and_then(Value::as_str)

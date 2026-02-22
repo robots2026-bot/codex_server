@@ -55,7 +55,11 @@ impl Spawner for TokioSpawner {
     }
 }
 
-fn spawn_codex_app_server(codex_binary: &str, cwd: &str, port: u16) -> anyhow::Result<tokio::process::Child> {
+fn spawn_codex_app_server(
+    codex_binary: &str,
+    cwd: &str,
+    port: u16,
+) -> anyhow::Result<tokio::process::Child> {
     let mut cmd = Command::new(codex_binary);
     cmd.arg("app-server")
         .arg("--listen")
@@ -96,11 +100,7 @@ fn windows_codex_fallback(codex_binary: &str) -> Option<PathBuf> {
     }
     let appdata = std::env::var("APPDATA").ok()?;
     let path = PathBuf::from(appdata).join("npm").join("codex.cmd");
-    if path.exists() {
-        Some(path)
-    } else {
-        None
-    }
+    if path.exists() { Some(path) } else { None }
 }
 
 pub struct TokioChildHandle {
