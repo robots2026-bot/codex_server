@@ -158,7 +158,10 @@ impl SupervisorManager {
             self.cfg.target_bin,
             self.cfg.target_cwd.display()
         );
-        self.push_log("info", format!("start requested: {}", self.last_spawn_command));
+        self.push_log(
+            "info",
+            format!("start requested: {}", self.last_spawn_command),
+        );
 
         let log_path = self.resolve_target_log_path();
         if let Some(parent) = log_path.parent() {
@@ -188,7 +191,10 @@ impl SupervisorManager {
         let pid = child.id();
         if let Some(pid_value) = pid {
             if let Err(err) = self.attach_child_to_job(pid_value) {
-                self.push_log("error", format!("failed to attach spawned process to job: {err}"));
+                self.push_log(
+                    "error",
+                    format!("failed to attach spawned process to job: {err}"),
+                );
                 let mut doomed = child;
                 let _ = doomed.start_kill();
                 let _ = doomed.wait().await;
@@ -216,10 +222,50 @@ impl SupervisorManager {
     }
 
     pub async fn stop(&mut self) -> anyhow::Result<()> {
-        if let Some(child) = &mut self.child {
+        #[cfg(windows)]
+        let mut had_managed_child = false;
+        if let Some(mut child) = self.child.take() {
+            #[cfg(windows)]
+            {
+                had_managed_child = true;
+            }
             let pid = child.id();
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            #[cfg(windows)]
+            if let Some(pid_value) = pid {
+                if let Err(err) = self.try_taskkill_tree(pid_value, false).await {
+                    self.push_log(
+                        "warn",
+                        format!("graceful taskkill failed for pid={pid_value}: {err}"),
+                    );
+                    if let Err(force_err) = self.try_taskkill_tree(pid_value, true).await {
+                        self.push_log(
+                            "warn",
+                            format!("forced taskkill failed for pid={pid_value}: {force_err}"),
+                        );
+                    }
+                }
+            }
+
+            match tokio::time::timeout(Duration::from_secs(4), child.wait()).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    self.push_log(
+                        "warn",
+                        format!("wait on managed process failed during stop: {err}"),
+                    );
+                }
+                Err(_) => {
+                    self.push_log(
+                        "warn",
+                        format!(
+                            "managed process did not exit in time; forcing kill pid={}",
+                            pid.map_or_else(|| "unknown".to_string(), |v| v.to_string())
+                        ),
+                    );
+                    let _ = child.start_kill();
+                    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+                }
+            }
             self.push_log(
                 "info",
                 format!(
@@ -228,15 +274,63 @@ impl SupervisorManager {
                 ),
             );
         } else {
-            self.push_log("info", "stop skipped: no managed process");
+            self.push_log(
+                "info",
+                "stop requested while no managed process is tracked",
+            );
         }
-        self.child = None;
         self.unhealthy_count = 0;
+
+        #[cfg(windows)]
+        {
+            if self.wait_until_target_port_released(Duration::from_secs(3)).await {
+                return Ok(());
+            }
+
+            if had_managed_child {
+                self.push_log(
+                    "warn",
+                    format!(
+                        "target port {} still listening after managed stop; running cleanup",
+                        self.cfg.target_port
+                    ),
+                );
+            } else {
+                self.push_log(
+                    "warn",
+                    format!(
+                        "target port {} is listening without managed child; running cleanup",
+                        self.cfg.target_port
+                    ),
+                );
+            }
+            let _ = self.stop_external_on_target_port().await;
+            if self.wait_until_target_port_released(Duration::from_secs(3)).await {
+                return Ok(());
+            }
+
+            self.push_log(
+                "error",
+                format!(
+                    "stop finished but target port {} is still occupied",
+                    self.cfg.target_port
+                ),
+            );
+            return Err(anyhow!(
+                "target port {} is still occupied after stop",
+                self.cfg.target_port
+            ));
+        }
+
+        #[cfg(not(windows))]
         Ok(())
     }
 
     pub async fn restart_takeover(&mut self, reason: &str) -> anyhow::Result<()> {
-        self.push_log("info", format!("restart takeover requested: reason={reason}"));
+        self.push_log(
+            "info",
+            format!("restart takeover requested: reason={reason}"),
+        );
         let managed_running = self.is_running_process_alive().await;
         if !managed_running && self.check_health().await {
             self.stop_external_on_target_port().await?;
@@ -268,7 +362,10 @@ impl SupervisorManager {
         if !self.is_running_process_alive().await {
             if self.check_health().await {
                 if self.unhealthy_count > 0 {
-                    self.push_log("info", "monitor recovered: external target is healthy again");
+                    self.push_log(
+                        "info",
+                        "monitor recovered: external target is healthy again",
+                    );
                 }
                 self.unhealthy_count = 0;
                 return Ok(());
@@ -394,7 +491,9 @@ impl SupervisorManager {
         }
         if let (Some(start), Some(end)) = (self.cfg.orch_port_start, self.cfg.orch_port_end) {
             if start > end {
-                return Err(anyhow!("ORCH_PORT_START cannot be greater than ORCH_PORT_END"));
+                return Err(anyhow!(
+                    "ORCH_PORT_START cannot be greater than ORCH_PORT_END"
+                ));
             }
         }
         self.push_log(
@@ -477,6 +576,114 @@ impl SupervisorManager {
         }
     }
 
+    pub async fn repair_network_stack(&mut self) -> OperationView {
+        self.push_log("warn", "network stack repair requested");
+
+        #[cfg(windows)]
+        {
+            let mut output = String::new();
+            let mut success = true;
+            let mut warning = false;
+
+            let (winsock_code, winsock_text) =
+                match Self::run_command_capture_status("netsh", &["winsock", "reset"]).await {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.push_log(
+                            "error",
+                            format!("network stack repair failed at winsock reset: {err:#}"),
+                        );
+                        return OperationView {
+                            action: "repair_network_stack".to_string(),
+                            success: false,
+                            message: "failed to execute netsh winsock reset".to_string(),
+                            output: format!("ERROR: {err:#}"),
+                        };
+                    }
+                };
+            output.push_str("[netsh winsock reset]\n");
+            output.push_str(&winsock_text);
+            output.push('\n');
+            if winsock_code != 0 {
+                success = false;
+            }
+
+            let (ip_code, ip_text) =
+                match Self::run_command_capture_status("netsh", &["int", "ip", "reset"]).await {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.push_log(
+                            "error",
+                            format!("network stack repair failed at ip reset: {err:#}"),
+                        );
+                        return OperationView {
+                            action: "repair_network_stack".to_string(),
+                            success: false,
+                            message: "failed to execute netsh int ip reset".to_string(),
+                            output: format!("{output}\nERROR: {err:#}"),
+                        };
+                    }
+                };
+            output.push_str("\n[netsh int ip reset]\n");
+            output.push_str(&ip_text);
+
+            let ip_text_lower = ip_text.to_ascii_lowercase();
+            if ip_code != 0 {
+                // Some Windows builds return non-zero with partial "Access is denied" lines but
+                // still request reboot. Treat this as warning, not hard failure.
+                if ip_text_lower.contains("restart the computer to complete this action")
+                    || ip_text_lower.contains("restart the computer")
+                {
+                    warning = true;
+                } else {
+                    success = false;
+                }
+            }
+
+            let message = if success && warning {
+                "network stack repair executed with warnings; reboot is required".to_string()
+            } else if success {
+                "network stack repair commands executed; reboot is required".to_string()
+            } else {
+                "network stack repair command failed; check output and run supervisor as Administrator"
+                    .to_string()
+            };
+
+            if success {
+                self.push_log(
+                    "warn",
+                    "network stack repair commands executed; reboot required",
+                );
+            } else {
+                self.push_log(
+                    "error",
+                    "network stack repair command failed (see operation output)",
+                );
+            }
+
+            return OperationView {
+                action: "repair_network_stack".to_string(),
+                success,
+                message,
+                output,
+            };
+        }
+
+        #[cfg(not(windows))]
+        {
+            self.push_log(
+                "warn",
+                "network stack repair requested on non-windows platform (unsupported)",
+            );
+            OperationView {
+                action: "repair_network_stack".to_string(),
+                success: false,
+                message: "network stack repair is only supported on Windows".to_string(),
+                output: String::new(),
+            }
+        }
+    }
+
     async fn is_running_process_alive(&mut self) -> bool {
         let Some(child) = &mut self.child else {
             return false;
@@ -538,6 +745,29 @@ impl SupervisorManager {
         Err(anyhow!("cargo build failed with status {}", output.status))
     }
 
+    async fn run_command_capture_status(program: &str, args: &[&str]) -> anyhow::Result<(i32, String)> {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .await
+            .with_context(|| format!("failed to execute: {} {}", program, args.join(" ")))?;
+
+        let mut text = String::new();
+        if !output.stdout.is_empty() {
+            text.push_str(&String::from_utf8_lossy(&output.stdout));
+        }
+        if !output.stderr.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+        }
+        if text.trim().is_empty() {
+            text = "(no output)".to_string();
+        }
+        Ok((output.status.code().unwrap_or(-1), text))
+    }
+
     pub fn read_target_log_tail(&self, max_chars: usize) -> String {
         let path = self.resolve_target_log_path();
         let mut file = match OpenOptions::new().read(true).open(&path) {
@@ -577,7 +807,10 @@ impl SupervisorManager {
 
     async fn start_force_managed(&mut self) -> anyhow::Result<()> {
         if self.is_running_process_alive().await {
-            self.push_log("info", "start-force skipped: managed process already running");
+            self.push_log(
+                "info",
+                "start-force skipped: managed process already running",
+            );
             return Ok(());
         }
 
@@ -622,7 +855,10 @@ impl SupervisorManager {
         let pid = child.id();
         if let Some(pid_value) = pid {
             if let Err(err) = self.attach_child_to_job(pid_value) {
-                self.push_log("error", format!("failed to attach spawned process to job: {err}"));
+                self.push_log(
+                    "error",
+                    format!("failed to attach spawned process to job: {err}"),
+                );
                 let mut doomed = child;
                 let _ = doomed.start_kill();
                 let _ = doomed.wait().await;
@@ -707,6 +943,75 @@ impl SupervisorManager {
         ))
     }
 
+    #[cfg(windows)]
+    async fn try_taskkill_tree(&mut self, pid: u32, force: bool) -> anyhow::Result<()> {
+        let mut cmd = Command::new("taskkill");
+        cmd.arg("/PID").arg(pid.to_string()).arg("/T");
+        if force {
+            cmd.arg("/F");
+        }
+        let output = cmd
+            .output()
+            .await
+            .with_context(|| format!("failed to execute taskkill for pid {}", pid))?;
+        let mut text = String::new();
+        if !output.stdout.is_empty() {
+            text.push_str(&String::from_utf8_lossy(&output.stdout));
+        }
+        if !output.stderr.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+        }
+        if output.status.success() {
+            self.push_log(
+                "info",
+                format!("taskkill completed for pid={} force={}", pid, force),
+            );
+            return Ok(());
+        }
+        Err(anyhow!(
+            "taskkill failed for pid {} force={} status={} output={}",
+            pid,
+            force,
+            output.status,
+            text.trim()
+        ))
+    }
+
+    #[cfg(windows)]
+    async fn wait_until_target_port_released(&self, timeout: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if !self.is_target_port_listening().await {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    #[cfg(windows)]
+    async fn is_target_port_listening(&self) -> bool {
+        let output = Command::new("netstat")
+            .args(["-ano", "-p", "tcp"])
+            .output()
+            .await;
+        let Ok(output) = output else {
+            return false;
+        };
+        if !output.status.success() {
+            return false;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let needle = format!(":{}", self.cfg.target_port);
+        text.lines()
+            .any(|line| line.contains(&needle) && line.contains("LISTENING"))
+    }
+
     #[cfg(not(windows))]
     async fn stop_external_on_target_port(&mut self) -> anyhow::Result<()> {
         // Best effort on non-Windows: try fuser if available.
@@ -732,13 +1037,7 @@ impl SupervisorManager {
 
     #[cfg(windows)]
     fn attach_child_to_job(&mut self, pid: u32) -> anyhow::Result<()> {
-        let process = unsafe {
-            OpenProcess(
-                PROCESS_SET_QUOTA | PROCESS_TERMINATE,
-                0,
-                pid,
-            )
-        };
+        let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
         if process.is_null() {
             return Err(anyhow!(
                 "OpenProcess failed for pid {}: {}",

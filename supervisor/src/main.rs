@@ -2,7 +2,10 @@ mod config;
 mod manager;
 mod web;
 
-use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::Context;
 use tokio::{
@@ -53,8 +56,9 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind {addr}"))?;
 
     info!(
-        "supervisor listening on http://{} (target health {}, monitor-only mode)",
+        "supervisor listening on http://{} (target bind {}, health probe {}, monitor-only mode)",
         addr,
+        cfg.target_bind_url(),
         cfg.health_url()
     );
     let manager_for_shutdown = Arc::clone(&manager);

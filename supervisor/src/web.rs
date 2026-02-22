@@ -36,6 +36,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/check", post(check))
         .route("/api/rebuild", post(rebuild))
         .route("/api/redeploy", post(redeploy))
+        .route("/api/repair-network-stack", post(repair_network_stack))
         .route("/api/shutdown", post(shutdown))
         .route("/api/config", get(config_get).post(config_set))
         .route("/api/logs", get(logs))
@@ -55,30 +56,33 @@ async fn status(State(state): State<AppState>) -> Json<ApiResponse<StatusView>> 
 
 async fn start(State(state): State<AppState>) -> Json<ApiResponse<StatusView>> {
     let mut manager = state.manager.lock().await;
-    let _ = manager.start().await;
+    let ok = manager.start().await.is_ok();
     let s = manager.status().await;
-    Json(ApiResponse { ok: true, data: s })
+    Json(ApiResponse { ok, data: s })
 }
 
 async fn stop(State(state): State<AppState>) -> Json<ApiResponse<StatusView>> {
     let mut manager = state.manager.lock().await;
-    let _ = manager.stop().await;
+    let ok = manager.stop().await.is_ok();
     let s = manager.status().await;
-    Json(ApiResponse { ok: true, data: s })
+    Json(ApiResponse { ok, data: s })
 }
 
 async fn restart(State(state): State<AppState>) -> Json<ApiResponse<StatusView>> {
     let mut manager = state.manager.lock().await;
-    let _ = manager.restart_takeover("manual_restart_takeover").await;
+    let ok = manager
+        .restart_takeover("manual_restart_takeover")
+        .await
+        .is_ok();
     let s = manager.status().await;
-    Json(ApiResponse { ok: true, data: s })
+    Json(ApiResponse { ok, data: s })
 }
 
 async fn check(State(state): State<AppState>) -> Json<ApiResponse<StatusView>> {
     let mut manager = state.manager.lock().await;
-    let _ = manager.manual_health_check().await;
+    let ok = manager.manual_health_check().await;
     let s = manager.status().await;
-    Json(ApiResponse { ok: true, data: s })
+    Json(ApiResponse { ok, data: s })
 }
 
 async fn rebuild(State(state): State<AppState>) -> Json<ApiResponse<OperationView>> {
@@ -99,6 +103,15 @@ async fn redeploy(State(state): State<AppState>) -> Json<ApiResponse<OperationVi
     })
 }
 
+async fn repair_network_stack(State(state): State<AppState>) -> Json<ApiResponse<OperationView>> {
+    let mut manager = state.manager.lock().await;
+    let result = manager.repair_network_stack().await;
+    Json(ApiResponse {
+        ok: result.success,
+        data: result,
+    })
+}
+
 async fn logs(State(state): State<AppState>) -> Json<ApiResponse<String>> {
     let manager = state.manager.lock().await;
     let text = manager.read_target_log_tail(12000);
@@ -108,7 +121,9 @@ async fn logs(State(state): State<AppState>) -> Json<ApiResponse<String>> {
     })
 }
 
-async fn supervisor_logs(State(state): State<AppState>) -> Json<ApiResponse<Vec<SupervisorLogEntry>>> {
+async fn supervisor_logs(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<Vec<SupervisorLogEntry>>> {
     let manager = state.manager.lock().await;
     let items = manager.read_supervisor_log_tail(200);
     Json(ApiResponse {
@@ -214,6 +229,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
         <button onclick="act('check')">Health Check</button>
         <button onclick="runBuild()">Rebuild</button>
         <button onclick="runRedeploy()">Redeploy</button>
+        <button onclick="runRepairNetworkStack()">Repair Netstack</button>
         <button onclick="refreshStatus()">Refresh</button>
         <button onclick="stopSupervisor()" class="danger">Stop Supervisor</button>
       </div>
@@ -266,8 +282,14 @@ const INDEX_HTML: &str = r#"<!doctype html>
       document.getElementById('json').textContent = JSON.stringify(data, null, 2);
     }
     async function act(name) {
-      await api(`/api/${name}`, 'POST');
+      const resp = await api(`/api/${name}`, 'POST');
+      document.getElementById('oplog').textContent = JSON.stringify({
+        action: name,
+        ok: !!resp.ok,
+        status: resp.data || null,
+      }, null, 2);
       await refreshStatus();
+      await refreshLogs();
     }
     async function runBuild() {
       const resp = await api('/api/rebuild', 'POST');
@@ -277,6 +299,14 @@ const INDEX_HTML: &str = r#"<!doctype html>
     }
     async function runRedeploy() {
       const resp = await api('/api/redeploy', 'POST');
+      document.getElementById('oplog').textContent = JSON.stringify(resp.data, null, 2);
+      await refreshStatus();
+      await refreshLogs();
+    }
+    async function runRepairNetworkStack() {
+      const ok = window.confirm('This will run netsh winsock reset and netsh int ip reset. Windows reboot is required after success. Continue?');
+      if (!ok) return;
+      const resp = await api('/api/repair-network-stack', 'POST');
       document.getElementById('oplog').textContent = JSON.stringify(resp.data, null, 2);
       await refreshStatus();
       await refreshLogs();

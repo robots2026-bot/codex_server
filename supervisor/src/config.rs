@@ -93,7 +93,19 @@ impl SupervisorConfig {
         format!("{}:{}", self.bind_host, self.bind_port)
     }
 
+    pub fn target_bind_url(&self) -> String {
+        format!("http://{}:{}", self.target_host, self.target_port)
+    }
+
+    pub fn health_probe_host(&self) -> String {
+        match self.target_host.as_str() {
+            "0.0.0.0" => "127.0.0.1".to_string(),
+            "::" => "::1".to_string(),
+            _ => self.target_host.clone(),
+        }
+    }
+
     pub fn health_url(&self) -> String {
-        format!("http://{}:{}/health", self.target_host, self.target_port)
+        format!("http://{}:{}/health", self.health_probe_host(), self.target_port)
     }
 }
