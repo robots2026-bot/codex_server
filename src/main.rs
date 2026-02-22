@@ -75,7 +75,10 @@ async fn bind_listener_with_takeover(addr: SocketAddr) -> anyhow::Result<TcpList
                     }
                     warn!("taking over {} by terminating pid {}", addr, pid);
                     if let Err(kill_err) = kill_process_tree(pid) {
-                        warn!("taskkill for pid {} failed during takeover: {}", pid, kill_err);
+                        warn!(
+                            "taskkill for pid {} failed during takeover: {}",
+                            pid, kill_err
+                        );
                     }
                 } else {
                     warn!(
@@ -105,16 +108,22 @@ async fn bind_listener_with_takeover(addr: SocketAddr) -> anyhow::Result<TcpList
     }
 }
 
-async fn bind_listener_with_retry(addr: SocketAddr, total_timeout: Duration) -> anyhow::Result<TcpListener> {
+async fn bind_listener_with_retry(
+    addr: SocketAddr,
+    total_timeout: Duration,
+) -> anyhow::Result<TcpListener> {
     let deadline = Instant::now() + total_timeout;
     loop {
         match TcpListener::bind(addr).await {
             Ok(listener) => return Ok(listener),
-            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => {
+            Err(err)
+                if err.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-                let owner = describe_listening_owner(addr.port()).unwrap_or_else(|| "unknown".to_string());
+                let owner =
+                    describe_listening_owner(addr.port()).unwrap_or_else(|| "unknown".to_string());
                 return Err(anyhow::anyhow!(
                     "failed to bind {} after takeover attempts (timeout {:?}); owner={}; err={}",
                     addr,
@@ -146,7 +155,10 @@ fn find_listening_pid(port: u16) -> anyhow::Result<Option<u32>> {
         if !line.contains(&needle) || !line.contains("LISTENING") {
             continue;
         }
-        let pid = line.split_whitespace().last().and_then(|v| v.parse::<u32>().ok());
+        let pid = line
+            .split_whitespace()
+            .last()
+            .and_then(|v| v.parse::<u32>().ok());
         if pid.is_some() {
             return Ok(pid);
         }
@@ -176,11 +188,11 @@ fn takeover_port_with_powershell(port: u16) -> anyhow::Result<()> {
         "$port={port}; \
          $line=(netstat -ano -p tcp | Select-String -Pattern (':'+$port+'\\s+.*LISTENING\\s+')).Line | Select-Object -First 1; \
          if (-not $line) {{ exit 0 }}; \
-         $pid=($line -split '\\s+')[-1]; \
-         if (-not $pid) {{ exit 0 }}; \
-         Stop-Process -Id $pid -ErrorAction SilentlyContinue; \
+         $targetPid=($line -split '\\s+')[-1]; \
+         if (-not $targetPid) {{ exit 0 }}; \
+         Stop-Process -Id $targetPid -ErrorAction SilentlyContinue; \
          Start-Sleep -Milliseconds 500; \
-         if (Get-Process -Id $pid -ErrorAction SilentlyContinue) {{ Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue }}; \
+         if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {{ Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue }}; \
          exit 0"
     );
     let status = Command::new("powershell")
