@@ -166,13 +166,13 @@
                   图片
                 </button>
                 <button
-                  class="warn small-btn"
-                  v-if="loading.sendMessage"
-                  @click="stopStreamingMessage"
+                  class="small-btn send-btn"
+                  :class="{ warn: loading.sendMessage }"
+                  @click="loading.sendMessage ? stopStreamingMessage() : sendMessage()"
+                  :disabled="loading.sendMessage ? !streamAbortController : !canSend"
                 >
-                  停止
+                  {{ loading.sendMessage ? "停止" : "发送" }}
                 </button>
-                <button class="small-btn send-btn" @click="sendMessage" :disabled="loading.sendMessage || !canSend">发送</button>
               </div>
             </div>
 

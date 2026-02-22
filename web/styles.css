@@ -31,116 +31,6 @@ body {
     linear-gradient(165deg, var(--bg), var(--bg2));
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #0f1618;
-    --bg2: #111d20;
-    --ink: #e6f0ec;
-    --line: #324247;
-    --panel: #142226e6;
-    --soft: #0f1a1d;
-    --accent: #58c4b3;
-    --muted: #9dafb1;
-    --warn: #d86e57;
-  }
-
-  body {
-    background:
-      radial-gradient(circle at 15% 15%, #123029 0%, transparent 35%),
-      radial-gradient(circle at 80% 12%, #2c2319 0%, transparent 40%),
-      linear-gradient(165deg, var(--bg), var(--bg2));
-  }
-
-  textarea,
-  input,
-  select,
-  button,
-  button.ghost,
-  .instance-line,
-  .conversation-item,
-  .msg.assistant,
-  .pending-image,
-  .events,
-  .modal,
-  .action-menu {
-    background: #132126;
-    color: var(--ink);
-    border-color: var(--line);
-  }
-
-  button:hover {
-    background: #1a2d32;
-  }
-
-  .messages {
-    background: #0f1a1d;
-    border-color: var(--line);
-  }
-
-  .msg.user {
-    background: #1f433d;
-  }
-
-  .conversation-item.active {
-    background: #1a3732;
-  }
-
-  .status-chip.running {
-    background: #1d3a33;
-    color: #93e0c6;
-    border-color: #295047;
-  }
-
-  .status-chip.stopped {
-    background: #1a262b;
-    color: #a9b9be;
-    border-color: #2e4147;
-  }
-
-  .badge.ok {
-    background: #1d3a33;
-    color: #93e0c6;
-  }
-
-  .badge.idle {
-    background: #1a262b;
-    color: #a9b9be;
-  }
-
-  .events pre {
-    background: #0d171a;
-  }
-
-  .add-instance-line {
-    background: #17332d;
-    color: #84d8c8;
-  }
-
-  .delete-instance-line {
-    background: #3a1f1b;
-    color: #f0b4a8;
-  }
-
-  button.warn {
-    background: #3a1f1b;
-    color: #f0b4a8;
-    border-color: #6b3a32;
-  }
-
-  button.warn:hover {
-    background: #4a2822;
-  }
-
-  .modal-mask {
-    background: #02050699;
-  }
-
-  .action-menu {
-    box-shadow: 0 10px 28px #0000005a;
-  }
-}
-
 .shell {
   display: grid;
   grid-template-columns: 340px 1fr;
@@ -864,5 +754,136 @@ button.warn:hover {
   }
   .delete-list {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Final dark-theme overrides kept at file end to win specificity/order. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0d1518;
+    --bg2: #122126;
+    --ink: #f2f8f7;
+    --line: #4b6169;
+    --panel: #17282de8;
+    --soft: #122025;
+    --accent: #72d9c8;
+    --muted: #c1d0d3;
+    --warn: #ea8e78;
+  }
+
+  body {
+    background:
+      radial-gradient(circle at 15% 15%, #123029 0%, transparent 35%),
+      radial-gradient(circle at 80% 12%, #2c2319 0%, transparent 40%),
+      linear-gradient(165deg, var(--bg), var(--bg2));
+  }
+
+  textarea,
+  input,
+  select,
+  button,
+  button.ghost,
+  .instance-line,
+  .conversation-item,
+  .msg.assistant,
+  .pending-image,
+  .events,
+  .modal,
+  .action-menu {
+    background: #1a2c32;
+    color: var(--ink);
+    border-color: var(--line);
+  }
+
+  button:hover {
+    background: #223941;
+  }
+
+  .messages {
+    background: #101c21;
+    border-color: var(--line);
+  }
+
+  .msg.user {
+    background: #27524a;
+    color: #f3fbf8;
+  }
+
+  .conversation-item.active {
+    background: #234942;
+  }
+
+  .status-chip.running {
+    background: #1f443c;
+    color: #c8f5e7;
+    border-color: #2f6157;
+  }
+
+  .status-chip.stopped {
+    background: #1f2d33;
+    color: #d0dde0;
+    border-color: #40545c;
+  }
+
+  .badge.ok {
+    background: #1f443c;
+    color: #c8f5e7;
+  }
+
+  .badge.idle {
+    background: #1f2d33;
+    color: #d0dde0;
+  }
+
+  .events pre {
+    background: #111b20;
+  }
+
+  .add-instance-line {
+    background: #17332d;
+    color: #84d8c8;
+  }
+
+  .delete-instance-line {
+    background: #532824;
+    color: #ffd8cf;
+    border-color: #8f4f45;
+  }
+
+  button.warn,
+  .action-menu .warn,
+  .delete-item {
+    background: #532824;
+    color: #ffd8cf;
+    border-color: #8f4f45;
+  }
+
+  button.warn:hover,
+  .action-menu .warn:hover,
+  .delete-item:hover {
+    background: #68332d;
+  }
+
+  .modal-mask {
+    background: #02050699;
+  }
+
+  .action-menu {
+    box-shadow: 0 10px 28px #0000005a;
+  }
+
+  .workspace-head small,
+  .instance-line small,
+  .pending-image-meta small,
+  .resume-item small,
+  .empty {
+    color: var(--muted);
+  }
+
+  textarea::placeholder,
+  input::placeholder {
+    color: #b9c9cd;
+    opacity: 1;
   }
 }
