@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #ebe6de;
   --bg2: #e9f1eb;
   --ink: #1f2b2f;
@@ -28,6 +29,116 @@ body {
     radial-gradient(circle at 15% 15%, #e2f5ee 0%, transparent 35%),
     radial-gradient(circle at 80% 12%, #f8e9d9 0%, transparent 40%),
     linear-gradient(165deg, var(--bg), var(--bg2));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0f1618;
+    --bg2: #111d20;
+    --ink: #e6f0ec;
+    --line: #324247;
+    --panel: #142226e6;
+    --soft: #0f1a1d;
+    --accent: #58c4b3;
+    --muted: #9dafb1;
+    --warn: #d86e57;
+  }
+
+  body {
+    background:
+      radial-gradient(circle at 15% 15%, #123029 0%, transparent 35%),
+      radial-gradient(circle at 80% 12%, #2c2319 0%, transparent 40%),
+      linear-gradient(165deg, var(--bg), var(--bg2));
+  }
+
+  textarea,
+  input,
+  select,
+  button,
+  button.ghost,
+  .instance-line,
+  .conversation-item,
+  .msg.assistant,
+  .pending-image,
+  .events,
+  .modal,
+  .action-menu {
+    background: #132126;
+    color: var(--ink);
+    border-color: var(--line);
+  }
+
+  button:hover {
+    background: #1a2d32;
+  }
+
+  .messages {
+    background: #0f1a1d;
+    border-color: var(--line);
+  }
+
+  .msg.user {
+    background: #1f433d;
+  }
+
+  .conversation-item.active {
+    background: #1a3732;
+  }
+
+  .status-chip.running {
+    background: #1d3a33;
+    color: #93e0c6;
+    border-color: #295047;
+  }
+
+  .status-chip.stopped {
+    background: #1a262b;
+    color: #a9b9be;
+    border-color: #2e4147;
+  }
+
+  .badge.ok {
+    background: #1d3a33;
+    color: #93e0c6;
+  }
+
+  .badge.idle {
+    background: #1a262b;
+    color: #a9b9be;
+  }
+
+  .events pre {
+    background: #0d171a;
+  }
+
+  .add-instance-line {
+    background: #17332d;
+    color: #84d8c8;
+  }
+
+  .delete-instance-line {
+    background: #3a1f1b;
+    color: #f0b4a8;
+  }
+
+  button.warn {
+    background: #3a1f1b;
+    color: #f0b4a8;
+    border-color: #6b3a32;
+  }
+
+  button.warn:hover {
+    background: #4a2822;
+  }
+
+  .modal-mask {
+    background: #02050699;
+  }
+
+  .action-menu {
+    box-shadow: 0 10px 28px #0000005a;
+  }
 }
 
 .shell {
@@ -431,6 +542,16 @@ button.ghost {
   background: #fff;
 }
 
+button.warn {
+  border-color: #e2c1b8;
+  color: #842c1c;
+  background: #fdf4f2;
+}
+
+button.warn:hover {
+  background: #fbe7e3;
+}
+
 .events {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -587,11 +708,13 @@ button.ghost {
     justify-content: center;
   }
   .workspace-head .row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    justify-content: flex-end;
   }
   .workspace-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    justify-content: flex-end;
+    margin-left: auto;
   }
   .workspace-head .row button {
     min-height: 42px;

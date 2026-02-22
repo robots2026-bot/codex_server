@@ -5,9 +5,9 @@ use axum::{
     routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
 use std::convert::Infallible;
 use std::path::{Path as StdPath, PathBuf};
-use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tower_http::services::ServeDir;
@@ -43,7 +43,10 @@ pub fn router(state: AppState) -> Router {
             post(resume_conversation),
         )
         .route("/api/instances/{id}/message", post(send_message))
-        .route("/api/instances/{id}/message/stream", post(send_message_stream))
+        .route(
+            "/api/instances/{id}/message/stream",
+            post(send_message_stream),
+        )
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .fallback_service(ServeDir::new("web").append_index_html_on_directories(true))
         .with_state(state)
@@ -355,7 +358,8 @@ async fn send_message(
                 }
             }
             SlashCommand::Help => SendMessageResponse {
-                assistant_text: "Available commands: /new [model], /model <name>, /help".to_string(),
+                assistant_text: "Available commands: /new [model], /model <name>, /help"
+                    .to_string(),
                 events: vec![],
                 conversation_id: instance.active_conversation_id,
             },
@@ -404,12 +408,7 @@ async fn send_message(
 
     let (assistant_text, events) = state
         .rpc_client
-        .send_message(
-            &running.ws_url,
-            &conversation_id,
-            text,
-            timeout_sec,
-        )
+        .send_message(&running.ws_url, &conversation_id, text, timeout_sec)
         .await
         .map_err(|e| AppError::Upstream(e.to_string()))?;
 
@@ -476,15 +475,22 @@ async fn send_message_stream(
     let cid = conversation_id.clone();
     let text_owned = text.to_string();
     tokio::spawn(async move {
-        let _ = tx
+        if tx
             .send(serde_json::json!({
                 "type": "start",
                 "conversation_id": cid
             }))
-            .await;
-        let result = rpc
-            .send_message_stream(&ws_url, &cid, &text_owned, timeout_sec, tx.clone())
-            .await;
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let result = tokio::select! {
+            _ = tx.closed() => {
+                return;
+            }
+            result = rpc.send_message_stream(&ws_url, &cid, &text_owned, timeout_sec, tx.clone()) => result,
+        };
         match result {
             Ok(assistant_text) => {
                 let _ = tx
@@ -507,11 +513,7 @@ async fn send_message_stream(
     });
 
     let stream = ReceiverStream::new(rx).map(|value| {
-        Ok::<Event, Infallible>(
-            Event::default()
-                .event("message")
-                .data(value.to_string()),
-        )
+        Ok::<Event, Infallible>(Event::default().event("message").data(value.to_string()))
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
@@ -540,9 +542,7 @@ fn parse_slash_command(text: &str) -> Result<Option<SlashCommand>, AppError> {
         }
         "/model" => {
             if args.is_empty() {
-                return Err(AppError::BadRequest(
-                    "usage: /model <name>".to_string(),
-                ));
+                return Err(AppError::BadRequest("usage: /model <name>".to_string()));
             }
             SlashCommand::NewConversation {
                 model: Some(args.join(" ")),
@@ -597,11 +597,9 @@ fn normalize_cwd_for_compare(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        sync::{
-            Arc,
-            atomic::{AtomicU32, Ordering},
-        },
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
     };
 
     use async_trait::async_trait;
@@ -610,8 +608,8 @@ mod tests {
         http::{Method, Request, StatusCode},
     };
     use sqlx::sqlite::SqlitePoolOptions;
-    use tower::util::ServiceExt;
     use tokio::sync::mpsc;
+    use tower::util::ServiceExt;
 
     use crate::{
         AppState,

@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ebe6de" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1618" />
     <title>Codex Web Orchestrator</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -162,6 +164,13 @@
                   :disabled="loading.sendMessage || !selectedInstance.running"
                 >
                   图片
+                </button>
+                <button
+                  class="warn small-btn"
+                  v-if="loading.sendMessage"
+                  @click="stopStreamingMessage"
+                >
+                  停止
                 </button>
                 <button class="small-btn send-btn" @click="sendMessage" :disabled="loading.sendMessage || !canSend">发送</button>
               </div>

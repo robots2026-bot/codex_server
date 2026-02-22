@@ -45,6 +45,8 @@ createApp({
         listDirs: false,
       },
       notice: null,
+      streamAbortController: null,
+      streamStopRequested: false,
     };
   },
   computed: {
@@ -116,11 +118,12 @@ createApp({
       }
       return body;
     },
-    async postSse(path, payload, onMessage) {
+    async postSse(path, payload, onMessage, options = {}) {
       const resp = await fetch(path, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
+        signal: options.signal,
       });
       if (!resp.ok) {
         const text = await resp.text();
@@ -172,6 +175,17 @@ createApp({
           break;
         }
       }
+    },
+    isAbortError(err) {
+      if (!err) return false;
+      if (err.name === "AbortError") return true;
+      const msg = String(err.message || "");
+      return /abort|aborted|cancelled/i.test(msg);
+    },
+    stopStreamingMessage() {
+      if (!this.loading.sendMessage || !this.streamAbortController) return;
+      this.streamStopRequested = true;
+      this.streamAbortController.abort();
     },
     extractAssistantTextFromEvent(event) {
       const params = event?.params || event || {};
@@ -650,7 +664,10 @@ createApp({
     async sendMessage() {
       if (!this.selectedInstance || !this.canSend) return;
       this.loading.sendMessage = true;
+      this.streamStopRequested = false;
+      this.streamAbortController = new AbortController();
       let attachedImages = [];
+      let assistantMsg = null;
       try {
         const inputText = this.text.trim();
         const userText = this.buildPayloadText(inputText);
@@ -669,7 +686,7 @@ createApp({
           conv.messages.push({ role: "user", text: userDisplayText || "(图片)" });
         }
         // Do not show a "..." placeholder bubble while waiting for first streamed token.
-        let assistantMsg = { role: "assistant", text: "" };
+        assistantMsg = { role: "assistant", text: "" };
         if (conv) {
           conv.messages.push(assistantMsg);
         }
@@ -704,14 +721,24 @@ createApp({
             throw new Error(chunk.detail || "stream failed");
           }
           await this.scrollMessagePaneToBottom();
-        });
+        }, { signal: this.streamAbortController.signal });
       } catch (e) {
+        const stoppedByUser = this.streamStopRequested || this.isAbortError(e);
+        if (stoppedByUser) {
+          if (assistantMsg && !assistantMsg.text) {
+            assistantMsg.text = "(已停止)";
+          }
+          this.toast("已停止");
+          return;
+        }
         if (this.pendingImages.length === 0 && Array.isArray(attachedImages) && attachedImages.length > 0) {
           this.pendingImages = attachedImages;
         }
         this.toast(e.message, "err");
       } finally {
         this.loading.sendMessage = false;
+        this.streamAbortController = null;
+        this.streamStopRequested = false;
       }
     },
   },
