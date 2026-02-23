@@ -569,13 +569,20 @@ button.warn:hover {
 
 @media (min-width: 981px) {
   .shell {
-    grid-template-columns: 340px 1fr;
-    height: 100dvh;
-    padding: 10px;
-    gap: 10px;
-    overflow: hidden;
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 100dvh;
+    padding: 8px;
+    gap: 8px;
+    overflow: visible;
     width: min(1120px, 100%);
     margin: 0 auto;
+  }
+  .sidebar {
+    display: none;
+  }
+  .shell.sidebar-collapsed .sidebar {
+    display: none;
   }
   .workspace {
     min-height: 0;
@@ -590,9 +597,6 @@ button.warn:hover {
     flex: 1;
   }
   .drawer-tab-btn.in-head {
-    display: none;
-  }
-  .shell.sidebar-collapsed .drawer-tab-btn.in-head {
     display: inline-flex;
     align-items: center;
     justify-content: center;
