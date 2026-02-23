@@ -69,6 +69,16 @@ createApp({
     },
   },
   methods: {
+    closeActionMenus() {
+      this.instanceActionOpen = false;
+      this.moreMenuOpen = false;
+    },
+    handleDocumentPointerDown(event) {
+      const target = event?.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(".action-wrap")) return;
+      this.closeActionMenus();
+    },
     openSettings(mode = "create") {
       this.settingsMode = mode === "delete" ? "delete" : "create";
       this.instanceDrawerOpen = false;
@@ -747,7 +757,11 @@ createApp({
       this.scrollMessagePaneToBottom(true);
     }
   },
+  beforeUnmount() {
+    document.removeEventListener("pointerdown", this.handleDocumentPointerDown);
+  },
   async mounted() {
+    document.addEventListener("pointerdown", this.handleDocumentPointerDown);
     await this.loadInstances();
   },
 }).mount("#app");
