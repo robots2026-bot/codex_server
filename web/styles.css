@@ -306,7 +306,8 @@ body {
 }
 
 .msg {
-  max-width: 78%;
+  width: 100%;
+  max-width: 100%;
   margin-bottom: 8px;
   padding: 8px 10px;
   border-radius: 10px;
@@ -318,12 +319,12 @@ body {
 }
 
 .msg.user {
-  margin-left: auto;
+  margin-left: 0;
   background: #def3ee;
 }
 
 .msg.assistant {
-  margin-right: auto;
+  margin-right: 0;
   background: #fff;
   border: 1px solid var(--line);
 }
@@ -626,7 +627,7 @@ button.warn:hover {
     padding: 8px;
   }
   .msg {
-    max-width: 92%;
+    max-width: 100%;
   }
   .composer {
     gap: 8px;
@@ -634,6 +635,7 @@ button.warn:hover {
   .composer textarea {
     min-height: 88px;
     max-height: 30dvh;
+    resize: none;
   }
   .events {
     margin-bottom: 2px;
@@ -700,7 +702,7 @@ button.warn:hover {
     padding: 8px;
   }
   .msg {
-    max-width: 92%;
+    max-width: 100%;
   }
   .command-bar {
     display: none;
